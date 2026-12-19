@@ -293,6 +293,8 @@ pub enum StorageKey {
     ReputationConfig,
     /// `reputation::Key::Stats(Address, Role)`: `RepStats` per user and role.
     ReputationStats,
+    /// `reputation::Key::History(Address, Role)`: bounded ring of the last `TIER_HISTORY_CAP` tier changes.
+    ReputationHistory,
     /// `supplier_bond::Key::Config`: config contract address.
     SupplierBondConfig,
     /// `supplier_bond::Key::Bond(Address)`: total and reserved bond per supplier.
@@ -319,6 +321,8 @@ pub enum StorageKey {
     DisputesPoolList,
     /// `disputes::Key::Opened(u64, Address)`: set once a party has disputed a pool; never cleared.
     DisputesOpened,
+    /// `disputes::Key::PoolCount(u64)`: running open and total dispute counts for a pool.
+    DisputesPoolCount,
     /// `smart_wallet::Key::Count`: number of signers.
     SmartWalletCount,
     /// `smart_wallet::Key::ActivationDelay`: ledgers before a new signer becomes active.
@@ -331,7 +335,7 @@ pub enum StorageKey {
 
 impl StorageKey {
     /// Every variant, in declaration order. `ordinal` and the `ttl` tests keep this complete.
-    pub const ALL: [StorageKey; 36] = [
+    pub const ALL: [StorageKey; 38] = [
         StorageKey::ConfigAdmin,
         StorageKey::ConfigUsdc,
         StorageKey::ConfigTreasury,
@@ -351,6 +355,7 @@ impl StorageKey {
         StorageKey::RegistryCluster,
         StorageKey::ReputationConfig,
         StorageKey::ReputationStats,
+        StorageKey::ReputationHistory,
         StorageKey::SupplierBondConfig,
         StorageKey::SupplierBondBond,
         StorageKey::SupplierBondLastSlashed,
@@ -364,6 +369,7 @@ impl StorageKey {
         StorageKey::DisputesDispute,
         StorageKey::DisputesPoolList,
         StorageKey::DisputesOpened,
+        StorageKey::DisputesPoolCount,
         StorageKey::SmartWalletCount,
         StorageKey::SmartWalletActivationDelay,
         StorageKey::SmartWalletSigner,
@@ -392,23 +398,25 @@ impl StorageKey {
             StorageKey::RegistryCluster => 16,
             StorageKey::ReputationConfig => 17,
             StorageKey::ReputationStats => 18,
-            StorageKey::SupplierBondConfig => 19,
-            StorageKey::SupplierBondBond => 20,
-            StorageKey::SupplierBondLastSlashed => 21,
-            StorageKey::GroupBuyConfig => 22,
-            StorageKey::GroupBuyNextId => 23,
-            StorageKey::GroupBuyPool => 24,
-            StorageKey::GroupBuyCommit => 25,
-            StorageKey::GroupBuyPage => 26,
-            StorageKey::DisputesConfig => 27,
-            StorageKey::DisputesNextId => 28,
-            StorageKey::DisputesDispute => 29,
-            StorageKey::DisputesPoolList => 30,
-            StorageKey::DisputesOpened => 31,
-            StorageKey::SmartWalletCount => 32,
-            StorageKey::SmartWalletActivationDelay => 33,
-            StorageKey::SmartWalletSigner => 34,
-            StorageKey::SmartWalletActivation => 35,
+            StorageKey::ReputationHistory => 19,
+            StorageKey::SupplierBondConfig => 20,
+            StorageKey::SupplierBondBond => 21,
+            StorageKey::SupplierBondLastSlashed => 22,
+            StorageKey::GroupBuyConfig => 23,
+            StorageKey::GroupBuyNextId => 24,
+            StorageKey::GroupBuyPool => 25,
+            StorageKey::GroupBuyCommit => 26,
+            StorageKey::GroupBuyPage => 27,
+            StorageKey::DisputesConfig => 28,
+            StorageKey::DisputesNextId => 29,
+            StorageKey::DisputesDispute => 30,
+            StorageKey::DisputesPoolList => 31,
+            StorageKey::DisputesOpened => 32,
+            StorageKey::DisputesPoolCount => 33,
+            StorageKey::SmartWalletCount => 34,
+            StorageKey::SmartWalletActivationDelay => 35,
+            StorageKey::SmartWalletSigner => 36,
+            StorageKey::SmartWalletActivation => 37,
         }
     }
 
@@ -432,7 +440,7 @@ impl StorageKey {
             StorageKey::RegistryConfig | StorageKey::RegistryRec | StorageKey::RegistryCluster => {
                 KeyOwner::Registry
             }
-            StorageKey::ReputationConfig | StorageKey::ReputationStats => KeyOwner::Reputation,
+            StorageKey::ReputationConfig | StorageKey::ReputationStats | StorageKey::ReputationHistory => KeyOwner::Reputation,
             StorageKey::SupplierBondConfig
             | StorageKey::SupplierBondBond
             | StorageKey::SupplierBondLastSlashed => KeyOwner::SupplierBond,
@@ -445,7 +453,8 @@ impl StorageKey {
             | StorageKey::DisputesNextId
             | StorageKey::DisputesDispute
             | StorageKey::DisputesPoolList
-            | StorageKey::DisputesOpened => KeyOwner::Disputes,
+            | StorageKey::DisputesOpened
+            | StorageKey::DisputesPoolCount => KeyOwner::Disputes,
             StorageKey::SmartWalletCount
             | StorageKey::SmartWalletActivationDelay
             | StorageKey::SmartWalletSigner
@@ -482,6 +491,7 @@ impl StorageKey {
             | StorageKey::RegistryRec
             | StorageKey::RegistryCluster
             | StorageKey::ReputationStats
+            | StorageKey::ReputationHistory
             | StorageKey::SupplierBondBond
             | StorageKey::SupplierBondLastSlashed
             | StorageKey::GroupBuyPool
@@ -490,6 +500,7 @@ impl StorageKey {
             | StorageKey::DisputesDispute
             | StorageKey::DisputesPoolList
             | StorageKey::DisputesOpened
+            | StorageKey::DisputesPoolCount
             | StorageKey::SmartWalletSigner
             | StorageKey::SmartWalletActivation => StorageArea::Persistent,
         }

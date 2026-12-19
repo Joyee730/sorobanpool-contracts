@@ -250,6 +250,31 @@ fn added_signers_wait_for_activation_and_can_be_removed() {
 }
 
 #[test]
+fn add_signer_rejects_duplicate_credential_id() {
+    let (env, wallet, _pk) = setup();
+    let c = SmartWalletClient::new(&env, &wallet);
+    env.mock_all_auths();
+
+    let phone2 = Passkey::new(&env, 8);
+    // First add with a new id succeeds.
+    c.add_signer(&phone2.id, &phone2.public_key(&env));
+    assert_eq!(c.signer_count(), 2);
+
+    // Second add with the same credential id is rejected.
+    assert_eq!(
+        c.try_add_signer(&phone2.id, &phone2.public_key(&env)),
+        Err(Ok(Error::SignerExists.into()))
+    );
+    // Count must not have changed.
+    assert_eq!(c.signer_count(), 2);
+
+    // A different id still succeeds.
+    let phone3 = Passkey::new(&env, 9);
+    c.add_signer(&phone3.id, &phone3.public_key(&env));
+    assert_eq!(c.signer_count(), 3);
+}
+
+#[test]
 fn signer_limits() {
     let (env, wallet, _pk) = setup();
     let c = SmartWalletClient::new(&env, &wallet);

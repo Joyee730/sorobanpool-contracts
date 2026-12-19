@@ -40,6 +40,16 @@ enum Key {
     PoolList(u64),
     /// Set once a party has opened a dispute on a pool; never cleared (see `open`).
     Opened(u64, Address),
+    /// Running `(open, total)` counts for a pool; bumped on `open` and decremented on `resolve`/`timeout`.
+    PoolCount(u64),
+}
+
+/// Open and total (open + resolved) dispute counts for a pool.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeCounts {
+    pub open: u32,
+    pub total: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,6 +131,31 @@ fn side_of(env: &Env, pool_id: u64, who: &Address) -> Option<Side> {
     }
 }
 
+fn inc_pool_count(env: &Env, pool_id: u64) {
+    let k = Key::PoolCount(pool_id);
+    let mut c: DisputeCounts = env
+        .storage()
+        .persistent()
+        .get(&k)
+        .unwrap_or(DisputeCounts { open: 0, total: 0 });
+    c.open = c.open.saturating_add(1);
+    c.total = c.total.saturating_add(1);
+    env.storage().persistent().set(&k, &c);
+    bump_persistent(env, &k);
+}
+
+fn dec_pool_open_count(env: &Env, pool_id: u64) {
+    let k = Key::PoolCount(pool_id);
+    let mut c: DisputeCounts = env
+        .storage()
+        .persistent()
+        .get(&k)
+        .unwrap_or(DisputeCounts { open: 0, total: 0 });
+    c.open = c.open.saturating_sub(1);
+    env.storage().persistent().set(&k, &c);
+    bump_persistent(env, &k);
+}
+
 fn remove_from_pool_list(env: &Env, pool_id: u64, id: u64) {
     let k = Key::PoolList(pool_id);
     let list: Vec<u64> = env
@@ -159,6 +194,7 @@ fn finish(
     d.outcome = Vec::from_array(env, [outcome]);
     save(env, d);
     remove_from_pool_list(env, d.pool_id, d.id);
+    dec_pool_open_count(env, d.pool_id);
     let usdc = token::Client::new(env, &cfg(env).usdc());
     if d.deposit > 0 {
         let to = if deposit_back {
@@ -267,6 +303,7 @@ impl Disputes {
         list.push_back(id);
         env.storage().persistent().set(&lk, &list);
         bump_persistent(&env, &lk);
+        inc_pool_count(&env, pool_id);
         rep(&env, &opener, role_of(side), symbol_short!("d_open"));
         emit(
             &env,
@@ -390,6 +427,13 @@ impl Disputes {
         emit(&env, C, events::D_TIMEOUT, dispute_id, true);
     }
 
+    pub fn dispute_count_of(env: Env, pool_id: u64) -> DisputeCounts {
+        env.storage()
+            .persistent()
+            .get(&Key::PoolCount(pool_id))
+            .unwrap_or(DisputeCounts { open: 0, total: 0 })
+    }
+
     pub fn dispute(env: Env, id: u64) -> Dispute {
         load(&env, id)
     }
@@ -403,6 +447,8 @@ impl Disputes {
 
     /// Paged form of `open_disputes_of`. Returns at most `limit` ids from `start` onwards; out-of-range
     /// pages are empty. The full view is kept for existing callers and is bounded by the per-pool cap.
+    /// A `limit` of 0 returns an empty list; a `limit` larger than the remaining entries returns what
+    /// is available (clamped by `min(list.len())`).
     pub fn open_disputes_of_page(env: Env, pool_id: u64, start: u32, limit: u32) -> Vec<u64> {
         let list: Vec<u64> = env
             .storage()
@@ -417,5 +463,122 @@ impl Disputes {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod test {
+    extern crate std;
+    use super::*;
+    use soroban_sdk::{vec, Address, Env};
+
+    /// Seed a PoolList directly into storage and return a DisputesClient backed by it.
+    fn setup_list(env: &Env, pool_id: u64, ids: &[u64]) -> DisputesClient<'_> {
+        use soroban_sdk::testutils::Address as _;
+        // Register the contract with a dummy config address (we seed storage manually).
+        let dummy_config = Address::generate(env);
+        let id = env.register(Disputes, (dummy_config,));
+        let client = DisputesClient::new(env, &id);
+        env.as_contract(&id, || {
+            let mut v = Vec::new(env);
+            for &x in ids {
+                v.push_back(x);
+            }
+            env.storage()
+                .persistent()
+                .set(&Key::PoolList(pool_id), &v);
+        });
+        client
+    }
+
+    #[test]
+    fn page_size_zero_returns_empty() {
+        let env = Env::default();
+        let c = setup_list(&env, 1, &[10, 20, 30]);
+        let page = c.open_disputes_of_page(&1, &0, &0);
+        assert_eq!(page.len(), 0);
+    }
+
+    #[test]
+    fn page_size_one_returns_single_item() {
+        let env = Env::default();
+        let c = setup_list(&env, 1, &[10, 20, 30]);
+        let page = c.open_disputes_of_page(&1, &0, &1);
+        assert_eq!(page, vec![&env, 10u64]);
+        let page2 = c.open_disputes_of_page(&1, &1, &1);
+        assert_eq!(page2, vec![&env, 20u64]);
+    }
+
+    #[test]
+    fn large_limit_clamped_to_list_length() {
+        let env = Env::default();
+        let ids: std::vec::Vec<u64> = (1..=5).collect();
+        let c = setup_list(&env, 1, &ids);
+        // limit far exceeds the 5-item list; expect all 5 items back.
+        let page = c.open_disputes_of_page(&1, &0, &1_000_000);
+        assert_eq!(page.len(), 5);
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(page.get(i as u32), Some(*id));
+        }
+    }
+
+    #[test]
+    fn pages_stitched_together_equal_full_list() {
+        let env = Env::default();
+        let ids: std::vec::Vec<u64> = (1..=7).collect();
+        let c = setup_list(&env, 2, &ids);
+        let full = c.open_disputes_of(&2);
+
+        // Collect two pages of 4 and stitch them.
+        let p0 = c.open_disputes_of_page(&2, &0, &4);
+        let p1 = c.open_disputes_of_page(&2, &4, &4);
+        let mut stitched = Vec::new(&env);
+        for x in p0.iter() {
+            stitched.push_back(x);
+        }
+        for x in p1.iter() {
+            stitched.push_back(x);
+        }
+        assert_eq!(stitched, full);
+    }
+
+    #[test]
+    fn start_beyond_list_returns_empty() {
+        let env = Env::default();
+        let c = setup_list(&env, 3, &[1, 2, 3]);
+        let page = c.open_disputes_of_page(&3, &10, &5);
+        assert_eq!(page.len(), 0);
+    }
+
+    #[test]
+    fn dispute_count_of_starts_at_zero_and_updates() {
+        use soroban_sdk::testutils::Address as _;
+        let env = Env::default();
+        let pool_id: u64 = 99;
+        let dummy_config = Address::generate(&env);
+        let id = env.register(Disputes, (dummy_config,));
+        let client = DisputesClient::new(&env, &id);
+
+        // Seed zero counts explicitly.
+        let counts = client.dispute_count_of(&pool_id);
+        assert_eq!(counts.open, 0);
+        assert_eq!(counts.total, 0);
+
+        // Seed two open disputes.
+        env.as_contract(&id, || {
+            inc_pool_count(&env, pool_id);
+            inc_pool_count(&env, pool_id);
+        });
+        let counts = client.dispute_count_of(&pool_id);
+        assert_eq!(counts.open, 2);
+        assert_eq!(counts.total, 2);
+
+        // Resolve one (decrement open, total stays).
+        env.as_contract(&id, || {
+            dec_pool_open_count(&env, pool_id);
+        });
+        let counts = client.dispute_count_of(&pool_id);
+        assert_eq!(counts.open, 1);
+        assert_eq!(counts.total, 2);
     }
 }

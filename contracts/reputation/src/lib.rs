@@ -1,7 +1,7 @@
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, Address,
-    Env, Symbol,
+    Env, Symbol, Vec,
 };
 use sp_common::clients::ConfigClient;
 use sp_common::events::{self, emit};
@@ -26,7 +26,23 @@ pub enum Error {
 enum Key {
     Config,
     Stats(Address, Role),
+    /// Bounded ring buffer of the last `TIER_HISTORY_CAP` tier changes for a (subject, role).
+    History(Address, Role),
 }
+
+/// One entry in a reputation tier-change history.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TierChange {
+    /// Unix timestamp of the ledger that caused this change.
+    pub timestamp: u64,
+    pub new_tier: u32,
+    pub event: Symbol,
+}
+
+/// Maximum tier-change entries retained per (subject, role). Older entries are discarded once the
+/// buffer is full (ring behaviour: newest-first order is preserved on reads).
+pub const TIER_HISTORY_CAP: u32 = 20;
 
 const C: Symbol = symbol_short!("rep");
 const MONTH_SECS: u64 = 30 * 24 * 3600;
@@ -133,6 +149,36 @@ impl Reputation {
         env.storage().persistent().set(&k, &s);
         bump_persistent(&env, &k);
         let tier = compute_tier(role, &s, env.ledger().timestamp());
+        // Append a tier-change entry when the event affects the tier.
+        let prev_tier: u32 = env
+            .storage()
+            .persistent()
+            .get(&Key::History(subject.clone(), role))
+            .and_then(|h: Vec<TierChange>| h.get(0).map(|e| e.new_tier))
+            .unwrap_or(0);
+        if tier != prev_tier {
+            let hk = Key::History(subject.clone(), role);
+            let mut history: Vec<TierChange> = env
+                .storage()
+                .persistent()
+                .get(&hk)
+                .unwrap_or_else(|| Vec::new(&env));
+            let entry = TierChange {
+                timestamp: env.ledger().timestamp(),
+                new_tier: tier,
+                event: event.clone(),
+            };
+            // Prepend newest-first; cap at TIER_HISTORY_CAP.
+            let mut updated: Vec<TierChange> = Vec::new(&env);
+            updated.push_back(entry);
+            for i in 0..history.len().min(TIER_HISTORY_CAP - 1) {
+                if let Some(e) = history.get(i) {
+                    updated.push_back(e);
+                }
+            }
+            env.storage().persistent().set(&hk, &updated);
+            bump_persistent(&env, &hk);
+        }
         emit(&env, C, events::REP_UPD, subject, (role, event, tier));
     }
 
@@ -201,6 +247,24 @@ impl Reputation {
     pub fn tier(env: Env, subject: Address, role: Role) -> u32 {
         let s = Self::stats(env.clone(), subject, role);
         compute_tier(role, &s, env.ledger().timestamp())
+    }
+
+    /// Returns the last `n` tier changes for `(subject, role)`, newest first.
+    /// `n` is capped at `TIER_HISTORY_CAP`; a value of 0 returns an empty list.
+    pub fn tier_history(env: Env, subject: Address, role: Role, n: u32) -> Vec<TierChange> {
+        let cap = n.min(TIER_HISTORY_CAP);
+        let history: Vec<TierChange> = env
+            .storage()
+            .persistent()
+            .get(&Key::History(subject, role))
+            .unwrap_or_else(|| Vec::new(&env));
+        let mut out = Vec::new(&env);
+        for i in 0..history.len().min(cap) {
+            if let Some(e) = history.get(i) {
+                out.push_back(e);
+            }
+        }
+        out
     }
 }
 

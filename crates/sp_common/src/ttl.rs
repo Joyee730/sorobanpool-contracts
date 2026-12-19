@@ -58,6 +58,7 @@ impl StorageKey {
             StorageKey::RegistryRec
             | StorageKey::RegistryCluster
             | StorageKey::ReputationStats
+            | StorageKey::ReputationHistory
             | StorageKey::SupplierBondBond
             | StorageKey::GroupBuyPool
             | StorageKey::GroupBuyCommit
@@ -65,6 +66,7 @@ impl StorageKey {
             | StorageKey::DisputesDispute
             | StorageKey::DisputesPoolList
             | StorageKey::DisputesOpened
+            | StorageKey::DisputesPoolCount
             | StorageKey::SmartWalletSigner
             | StorageKey::SmartWalletActivation => TtlClass::PersistentBumped,
             StorageKey::ConfigAttestor
@@ -249,7 +251,7 @@ mod tests {
                 .count()
         };
         assert_eq!(count(TtlClass::InstanceKeeper), 19);
-        assert_eq!(count(TtlClass::PersistentBumped), 12);
+        assert_eq!(count(TtlClass::PersistentBumped), 14);
         assert_eq!(count(TtlClass::PersistentKeeper), 5);
     }
 

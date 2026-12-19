@@ -40,7 +40,7 @@ Every storage key is listed once in `sp_common::types::StorageKey` (rustdoc on e
 | TTL class | Meaning | Keys |
 |---|---|---|
 | `InstanceKeeper` | Instance storage. Not bumped inline (it would also rent the WASM); the `ttl-extend` keeper bumps it. | 19 keys: `config` `Admin`, `Usdc`, `Treasury`, `Params`, `Guardian`, `ProposedAdmin`, `Addr`, `AttestorList`, `ArbiterList`, `Categories`; `Config` of `registry`, `reputation`, `supplier_bond`, `group_buy`, `disputes`; `NextId` of `group_buy` and `disputes`; `smart_wallet` `Count`, `ActivationDelay` |
-| `PersistentBumped` | Persistent. The contract extends it (`bump_persistent`, threshold ~30d, extend to ~60d) whenever it reads or writes the entry. | 12 keys: `registry` `Rec`, `Cluster`; `reputation` `Stats`; `supplier_bond` `Bond`; `group_buy` `Pool`, `Commit`, `Page`; `disputes` `Dispute`, `PoolList`, `Opened`; `smart_wallet` `Signer`, `Activation` |
+| `PersistentBumped` | Persistent. The contract extends it (`bump_persistent`, threshold ~30d, extend to ~60d) whenever it reads or writes the entry. | 14 keys: `registry` `Rec`, `Cluster`; `reputation` `Stats`, `History`; `supplier_bond` `Bond`; `group_buy` `Pool`, `Commit`, `Page`; `disputes` `Dispute`, `PoolList`, `Opened`, `PoolCount`; `smart_wallet` `Signer`, `Activation` |
 | `PersistentKeeper` | Persistent, but the contract never bumps it. It lapses about 30 days after its last write unless the keeper extends it. | 5 keys: `config` `Attestor`, `Arbiter`, `Category`, `Paused`; `supplier_bond` `LastSlashed` |
 
 `PersistentKeeper` keys need keeper coverage: a lapsed `Paused` flag reads as "not paused", and a lapsed `LastSlashed` removes a supplier's withdrawal cooldown. `smart_wallet` extends `Signer` and `Activation` with the same constants, but to ~120 days on authorization (see below).
@@ -131,6 +131,7 @@ Records historical performance, completed pools, volume, and supplier failure pe
 |---|---|---|---|---|---|---|
 | `Key::Config` | Instance | `()` | `Address` | Constructor | Keeper maintained | Bounded (1 entry) |
 | `Key::Stats(Address, Role)` | Persistent | `(Address, Role)` | `RepStats` | `group_buy` / `disputes` contracts | Threshold ~30d, extend ~60d | **Unbounded**: grows with active participants; $O(1)$ update |
+| `Key::History(Address, Role)` | Persistent | `(Address, Role)` | `Vec<TierChange>` | `record` (whenever tier changes) | Threshold ~30d, extend ~60d | **Bounded**: capped at `TIER_HISTORY_CAP = 20` entries per `(subject, role)`; oldest entries are dropped when the cap is reached (ring buffer). |
 
 ---
 
@@ -171,6 +172,7 @@ Orchestrates member/supplier disputes, escrow freezing, evidence submission, and
 | `Key::Dispute(u64)` | Persistent | `u64` (dispute_id) | `Dispute` | `open`, `resolve`, `timeout` | Threshold ~30d, extend ~60d | **Unbounded**: grows with disputes raised; $O(1)$ access |
 | `Key::PoolList(u64)` | Persistent | `u64` (pool_id) | `Vec<u64>` | `open` | Threshold ~30d, extend ~60d | Bounded to 50 open disputes per pool (`TooManyOpenDisputes` at the cap); resolved ids are removed |
 | `Key::Opened(u64, Address)` | Persistent | `(u64, Address)` | `bool` | `open` | Threshold ~30d, extend ~60d | Bounded to one per party per pool; never cleared |
+| `Key::PoolCount(u64)` | Persistent | `u64` (pool_id) | `DisputeCounts` | `open`, `resolve`, `timeout` | Threshold ~30d, extend ~60d | Bounded to one entry per pool; `open` increments on open, decrements on close; `total` only increments |
 
 ---
 
@@ -191,10 +193,10 @@ Passkey-controlled WebAuthn (secp256r1) user account contract.
 
 - [x] `config`: `Admin`, `Usdc`, `Treasury`, `Params`, `Guardian`, `ProposedAdmin`, `Addr`, `AttestorList`, `ArbiterList`, `Categories`, `Attestor`, `Arbiter`, `Category`, `Paused`
 - [x] `registry`: `Config`, `Rec`, `Cluster`
-- [x] `reputation`: `Config`, `Stats`
+- [x] `reputation`: `Config`, `Stats`, `History`
 - [x] `supplier_bond`: `Config`, `Bond`, `LastSlashed`
 - [x] `group_buy`: `Config`, `NextId`, `Pool`, `Commit`, `Page`
-- [x] `disputes`: `Config`, `NextId`, `Dispute`, `PoolList`, `Opened`
+- [x] `disputes`: `Config`, `NextId`, `Dispute`, `PoolList`, `Opened`, `PoolCount`
 - [x] `smart_wallet`: `Count`, `ActivationDelay`, `Signer`, `Activation`
 - [x] Every key above has a `sp_common::types::StorageKey` variant and a TTL class
 - [x] Paged collections explicitly documented (`group_buy::Key::Page` with `PAGE_SIZE = 50`)
