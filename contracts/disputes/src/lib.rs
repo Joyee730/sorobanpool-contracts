@@ -40,6 +40,16 @@ enum Key {
     PoolList(u64),
     /// Set once a party has opened a dispute on a pool; never cleared (see `open`).
     Opened(u64, Address),
+    /// Running `(open, total)` counts for a pool; bumped on `open` and decremented on `resolve`/`timeout`.
+    PoolCount(u64),
+}
+
+/// Open and total (open + resolved) dispute counts for a pool.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeCounts {
+    pub open: u32,
+    pub total: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,6 +131,31 @@ fn side_of(env: &Env, pool_id: u64, who: &Address) -> Option<Side> {
     }
 }
 
+fn inc_pool_count(env: &Env, pool_id: u64) {
+    let k = Key::PoolCount(pool_id);
+    let mut c: DisputeCounts = env
+        .storage()
+        .persistent()
+        .get(&k)
+        .unwrap_or(DisputeCounts { open: 0, total: 0 });
+    c.open = c.open.saturating_add(1);
+    c.total = c.total.saturating_add(1);
+    env.storage().persistent().set(&k, &c);
+    bump_persistent(env, &k);
+}
+
+fn dec_pool_open_count(env: &Env, pool_id: u64) {
+    let k = Key::PoolCount(pool_id);
+    let mut c: DisputeCounts = env
+        .storage()
+        .persistent()
+        .get(&k)
+        .unwrap_or(DisputeCounts { open: 0, total: 0 });
+    c.open = c.open.saturating_sub(1);
+    env.storage().persistent().set(&k, &c);
+    bump_persistent(env, &k);
+}
+
 fn remove_from_pool_list(env: &Env, pool_id: u64, id: u64) {
     let k = Key::PoolList(pool_id);
     let list: Vec<u64> = env
@@ -159,6 +194,7 @@ fn finish(
     d.outcome = Vec::from_array(env, [outcome]);
     save(env, d);
     remove_from_pool_list(env, d.pool_id, d.id);
+    dec_pool_open_count(env, d.pool_id);
     let usdc = token::Client::new(env, &cfg(env).usdc());
     if d.deposit > 0 {
         let to = if deposit_back {
@@ -267,6 +303,7 @@ impl Disputes {
         list.push_back(id);
         env.storage().persistent().set(&lk, &list);
         bump_persistent(&env, &lk);
+        inc_pool_count(&env, pool_id);
         rep(&env, &opener, role_of(side), symbol_short!("d_open"));
         emit(
             &env,
@@ -390,6 +427,13 @@ impl Disputes {
         emit(&env, C, events::D_TIMEOUT, dispute_id, true);
     }
 
+    pub fn dispute_count_of(env: Env, pool_id: u64) -> DisputeCounts {
+        env.storage()
+            .persistent()
+            .get(&Key::PoolCount(pool_id))
+            .unwrap_or(DisputeCounts { open: 0, total: 0 })
+    }
+
     pub fn dispute(env: Env, id: u64) -> Dispute {
         load(&env, id)
     }
@@ -403,6 +447,8 @@ impl Disputes {
 
     /// Paged form of `open_disputes_of`. Returns at most `limit` ids from `start` onwards; out-of-range
     /// pages are empty. The full view is kept for existing callers and is bounded by the per-pool cap.
+    /// A `limit` of 0 returns an empty list; a `limit` larger than the remaining entries returns what
+    /// is available (clamped by `min(list.len())`).
     pub fn open_disputes_of_page(env: Env, pool_id: u64, start: u32, limit: u32) -> Vec<u64> {
         let list: Vec<u64> = env
             .storage()

@@ -397,3 +397,23 @@ if (snap.version !== cachedVersion) {
 
 This avoids re-fetching all params on every request while remaining sensitive to any admin mutation.
 
+---
+
+---
+
+## 9. Dispute Count Per Pool
+
+`disputes.dispute_count_of(pool_id)` returns a `DisputeCounts` struct with two fields so a UI can show open and historical dispute totals without paging through the full list:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `open` | `u32` | Number of disputes currently open (not yet resolved or timed out) for this pool. |
+| `total` | `u32` | Cumulative count of all disputes ever opened for this pool (open + resolved). |
+
+Both counts are updated atomically: `open` and `total` increment together when a dispute is opened, and `open` decrements alone when a dispute is resolved or times out. `total` never decreases.
+
+```ts
+const { result: counts } = await disputes.dispute_count_of({ pool_id: poolId });
+console.log("Open disputes:", counts.open);
+console.log("Total disputes:", counts.total);
+```
