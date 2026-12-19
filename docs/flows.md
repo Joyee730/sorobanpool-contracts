@@ -183,6 +183,42 @@ sequenceDiagram
     GB-->>GB: emit refund(pool_id, member, amount)  [dispute credit if ruled in member's favour]
 ```
 
+### 4a. Arbiter selection and conflicts of interest
+
+#### Who may arbitrate
+
+Arbiters are a small, admin-curated set. Only addresses registered with `config.set_arbiter(addr, true)` may call `disputes.resolve`. The set is capped at `MAX_ARBITERS = 20` and is enumerable via `config.arbiters()`. Admin is expected to be a multisig; adding or removing an arbiter is an ordinary admin call and is intentionally off the critical path of any single dispute.
+
+Selection policy (ops): prefer independent reviewers with no commercial stake in SorobanPool markets, spread across the regions where pools run, and keep enough of them that one arbiter's absence does not stall the SLA. There is no on-chain election or staking — curation is an admin responsibility.
+
+#### Conflict rules and recusal
+
+On-chain, `disputes.resolve` rejects any arbiter who is a party to the pool being ruled on:
+
+- the pool's **organizer**,
+- the pool's **supplier**, or
+- any address with a **non-zero commitment** in the pool (a member).
+
+The check is `side_of(pool_id, arbiter)` and the call fails with `ArbiterConflict`. It is evaluated at resolve time, so an arbiter who later joins a pool is already blocked from ruling on it. An arbiter who is merely *funded by* or *employed by* a party is not visible on-chain and must self-recuse.
+
+Off-chain recusal (ops): an arbiter must not rule on a dispute where they have a financial, familial, or employment relationship with any party; where they attested the KYC of a party; or where they authored the evidence being weighed. Recusal is recorded by simply not calling `resolve` — the SLA path below takes over.
+
+#### What the contract enforces versus what ops enforces
+
+| Concern | Contract enforces | Ops enforces |
+|---|---|---|
+| Who can call `resolve` | `is_arbiter(arbiter)` must hold | Who is added to / removed from the arbiter set |
+| Conflict of interest | Arbiter cannot be organizer, supplier, or member of that pool (`ArbiterConflict`) | Broader recusal (relationships, attestor role, evidence authorship) |
+| One ruling per dispute | `AlreadyResolved` after the first `resolve` or `timeout` | Review of ruling quality and reasoning |
+| Timeliness | `resolve` rejected after `arbitration_sla_secs` (`SlaPassed`); `timeout` is permissionless and defaults to the disputer | Staffing the set so SLA misses are rare |
+| Evidence window | `add_evidence` rejected after resolution (`EvidenceClosed`) | Communicating the evidence deadline to parties |
+| Reasoning | Publishes `reasoning_hash` in `d_resolve` | Storing and reviewing the reasoning document behind that hash |
+| Pause interaction | Pausing never blocks `resolve`, `timeout`, or refunds | — |
+
+`arbitration_sla_secs` defaults to 5 days and is hard-capped at 14 days (`caps::ARBITRATION_SLA_SECS`). On SLA expiry anyone may call `disputes.timeout`, which pays the disputer — that default is deliberate: an unresponsive arbiter must not be able to hold funds.
+
+Threat-model row: [threat-model.md](threat-model.md) (*Arbiter capture*).
+
 ---
 
 ## 5. Supplier failure path — supplier does not accept or does not deliver

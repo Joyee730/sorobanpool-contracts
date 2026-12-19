@@ -1,8 +1,10 @@
 //! Read paths and guard rails not exercised by the flow tests.
 use scenarios::*;
-use soroban_sdk::testutils::Address as _;
-use soroban_sdk::{Address, Symbol};
-use sp_common::types::{DisputeReason, Outcome, PoolState};
+use soroban_sdk::testutils::{Address as _, Events as _};
+use soroban_sdk::{symbol_short, xdr, Address, Symbol};
+use sp_common::events::ALL_EVENTS;
+use sp_common::types::{DisputeReason, Outcome, PoolState, Role};
+use std::collections::BTreeSet;
 
 #[test]
 fn views_report_consistent_figures() {
@@ -373,4 +375,230 @@ fn member_count_tracks_withdrawals_and_rejoining() {
     // Step 7: Member A returns -> member_count becomes 1
     c.gb.commit(&m_a, &pool, &60);
     assert_eq!(c.gb.pool(&pool).member_count, 1);
+}
+
+/// Event names published in `c.env`, taken from topic index 1 of each contract event
+/// (`sp_common::events::emit` publishes `(contract, event, key)`).
+fn collect_emitted(c: &Ctx, into: &mut BTreeSet<String>) {
+    for event in c.env.events().all().events() {
+        let xdr::ContractEventBody::V0(ref v0) = event.body;
+        if v0.topics.len() >= 2 {
+            if let xdr::ScVal::Symbol(sym) = &v0.topics[1] {
+                into.insert(sym.to_utf8_string_lossy());
+            }
+        }
+    }
+}
+
+/// Documented in `artifacts/events.json` but not reachable from the scenario harness:
+/// - `key_add` / `key_rm` — emitted by each user's passkey wallet, not by a SorobanPool
+///   core contract (the indexer does not watch wallets).
+/// - `upgraded` — `config.upgrade` requires a previously uploaded wasm hash
+///   (`update_current_contract_wasm` fails with "Wasm does not exist"), and the harness
+///   does not carry a wasm blob to upload.
+const ALLOWED_UNEMITTED: &[&str] = &["key_add", "key_rm", "upgraded"];
+
+/// #372 — every event named in `artifacts/events.json` (mirrored by
+/// `sp_common::events::ALL_EVENTS`) is emitted by at least one scenario flow.
+/// The failure message lists the unemitted events so a new documented event that
+/// nobody exercises is reported instead of silently rotting.
+#[test]
+fn every_documented_event_is_emitted_by_a_scenario() {
+    let mut emitted: BTreeSet<String> = BTreeSet::new();
+
+    // ---- config: params, pause/unpause, admin handoff ----
+    {
+        let c = setup();
+        c.cfg.set_params(&c.cfg.get_params());
+        c.cfg.pause(&c.admin, &symbol_short!("commit"));
+        c.cfg.unpause(&symbol_short!("commit"));
+        let new_admin = Address::generate(&c.env);
+        c.cfg.propose_admin(&new_admin);
+        c.cfg.accept_admin();
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- registry: revoke, suspend, unsuspend, close (register/attest from setup) ----
+    {
+        let c = setup();
+        let u = c.trader();
+        c.reg.revoke(&c.admin, &u, &Role::Trader, &symbol_short!("manual"));
+        c.reg.suspend(&c.admin, &u, &Role::Trader, &symbol_short!("abuse"));
+        c.reg.unsuspend(&c.admin, &u, &Role::Trader);
+        c.reg.close(&c.admin, &u, &Role::Trader, &symbol_short!("done"));
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- bond: deposit + withdraw ----
+    {
+        let c = setup();
+        c.bond.deposit(&c.supplier, &(10 * USDC));
+        c.bond.withdraw(&c.supplier, &(10 * USDC));
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- group_buy happy path: pool_new, committed, tier_up, filled, accepted,
+    //      dispatch, delivered, settled, pickup, refund ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        let t = c.fill_standard(pool);
+        c.deliver(pool, 420);
+        c.advance(48 * 3600);
+        c.gb.settle(&pool);
+        for m in &t {
+            c.gb.confirm_pickup(m, &pool);
+        }
+        c.gb.push_refunds(&pool, &50);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- commit_up + withdrawn ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        let t = c.trader();
+        c.gb.commit(&t, &pool, &10);
+        c.gb.increase(&t, &pool, &5);
+        c.gb.withdraw_commitment(&t, &pool);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- expired + cancelled ----
+    {
+        let c = setup();
+        let expiring = c.pool(0);
+        let t = c.trader();
+        c.gb.commit(&t, &expiring, &10);
+        c.advance(3 * DAY);
+        c.gb.close(&expiring);
+        let cancelled = c.pool(0);
+        c.gb.cancel_pool(&c.organizer, &cancelled);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- shortfall: delivered + shortfall + alloc_ok + settled + refund ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        c.fill_standard(pool);
+        c.deliver(pool, 300);
+        assert!(c.gb.allocate_shortfall(&pool, &50));
+        c.advance(48 * 3600);
+        c.gb.settle(&pool);
+        c.gb.push_refunds(&pool, &50);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- supplier reject: rejected + failed (via end_refundable) ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        c.fill_standard(pool);
+        c.gb.reject(&c.supplier, &pool, &Some(symbol_short!("quality")));
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- supplier no-accept: failed ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        c.fill_standard(pool);
+        c.advance(24 * 3600 + 1);
+        c.gb.fail_accept(&pool);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- supplier no-deliver with advance: accepted, advance, failed, slashed ----
+    {
+        let c = setup();
+        let mut p = c.cfg.get_params();
+        p.advance_enabled = true;
+        p.supplier_advance_bp.set(0, 2000);
+        c.cfg.set_params(&p);
+        c.bond.deposit(&c.supplier, &(100 * USDC));
+        let pool = c.pool(0);
+        c.fill_standard(pool);
+        c.gb.accept(&c.supplier, &pool, &1000);
+        c.advance(5 * DAY + 2 * DAY + 1);
+        c.gb.fail_delivery(&pool);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- disputes: d_open, d_evid, d_resolve ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        let t = c.fill_standard(pool);
+        c.deliver(pool, 420);
+        let id = c.dis.open(
+            &t[0],
+            &pool,
+            &DisputeReason::Damaged,
+            &10,
+            &h(&c.env, 3),
+        );
+        c.dis.add_evidence(&c.supplier, &id, &h(&c.env, 6));
+        c.dis.resolve(
+            &c.arbiter,
+            &id,
+            &Outcome::RefundMember(5),
+            &h(&c.env, 4),
+        );
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- disputes: d_timeout ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        let t = c.fill_standard(pool);
+        c.deliver(pool, 420);
+        let id = c.dis.open(
+            &t[0],
+            &pool,
+            &DisputeReason::Short,
+            &10,
+            &h(&c.env, 3),
+        );
+        c.advance(5 * 24 * 3600 + 1);
+        c.dis.timeout(&id);
+        collect_emitted(&c, &mut emitted);
+    }
+
+    // ---- reputation: rep_upd (from pickup) + rep_corrected ----
+    {
+        let c = setup();
+        let pool = c.pool(0);
+        let t = c.fill_standard(pool);
+        c.deliver(pool, 420);
+        c.gb.confirm_pickup(&t[0], &pool);
+        c.rep.correct(
+            &c.admin,
+            &t[0],
+            &Role::Trader,
+            &symbol_short!("pickup"),
+            &1,
+            &symbol_short!("fix"),
+        );
+        collect_emitted(&c, &mut emitted);
+    }
+
+    let missing: Vec<&str> = ALL_EVENTS
+        .iter()
+        .copied()
+        .filter(|e| !emitted.contains(*e))
+        .collect();
+    let unexpected: Vec<&str> = missing
+        .iter()
+        .copied()
+        .filter(|e| !ALLOWED_UNEMITTED.contains(e))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "events documented in artifacts/events.json but never emitted by any scenario: {:?}\n\
+         full unemitted list: {:?}\n\
+         add a scenario flow for each, or record a documented exception in ALLOWED_UNEMITTED",
+        unexpected, missing
+    );
 }

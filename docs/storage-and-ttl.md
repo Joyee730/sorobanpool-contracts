@@ -45,6 +45,42 @@ Every storage key is listed once in `sp_common::types::StorageKey` (rustdoc on e
 
 `PersistentKeeper` keys need keeper coverage: a lapsed `Paused` flag reads as "not paused", and a lapsed `LastSlashed` removes a supplier's withdrawal cooldown. `smart_wallet` extends `Signer` and `Activation` with the same constants, but to ~120 days on authorization (see below).
 
+## Storage rent estimates
+
+Operators budgeting TTL extension should plan per storage class, not per key. Rent is prepaid when a TTL is extended; the payer is whoever submits the extending transaction (the sponsor for keeper jobs, the user for inline `bump_persistent` calls).
+
+### Assumptions and network parameters
+
+| Parameter | Value used here | Notes |
+|---|---|---|
+| Ledger close time | 5 s | Already assumed in the TTL tables above |
+| 1 XLM | 10,000,000 stroops | Stellar native unit |
+| Typical persistent entry size | 100–400 bytes | Pools/commitments at the high end, flags at the low end |
+| Inline bump window | threshold ~30 d → extend to ~60 d | `sp_common::ttl` constants |
+| Keeper instance/code window | bump at ~20 d remaining, out to the ledger max | ADR 0005 |
+| Max entry TTL (persistent) | ~1 year (protocol cap) | Above this the ledger rejects the extension |
+
+Estimates below are **budgeting guides**, not quotes. Measured whole-transaction costs from ADR 0005 (testnet, simulated resource fee) are included as anchors; re-measure on mainnet-like settings before pricing the product.
+
+### Estimated cost per storage class
+
+| Storage class | What is being rented | Order-of-magnitude cost | Anchor from ADR 0005 |
+|---|---|---|---|
+| `PersistentBumped` | One persistent entry, extended ~30 d → ~60 d on touch | ~0.01–0.05 XLM per entry per bump | `registry.register` (bumps `Rec` + `Cluster`): 2,868,948 stroops (~0.29 XLM) for the whole transaction |
+| `PersistentKeeper` | One persistent entry, extended by the keeper from ~30 d remaining to the target window | ~0.01–0.05 XLM per entry per bump, same as above | Same order as `PersistentBumped`; the keeper batches many entries per run so the per-entry cost is dominated by the batch |
+| `InstanceKeeper` | Contract instance **and** its WASM code | **Dominated by code rent** — tens to hundreds of XLM per extension, independent of pool size | `config.get_params` with an inline instance extend: 350,055,587 stroops (~35 XLM); `create_pool` likewise: 1,589,512,927 stroops (~159 XLM) |
+| Read-only call | No storage write, no bump | ~14,000 stroops (~0.0014 XLM) | ADR 0005 |
+
+### Budgeting rules of thumb
+
+1. **Never rent instance/code inline.** A single user transaction that happens to find instance TTL low pays ~35–159 XLM. That is why `InstanceKeeper` is bumped only by the `ttl-extend` keeper (ADR 0005).
+2. **`PersistentBumped` scales with live entities.** Budget roughly `live_entries × 0.01–0.05 XLM` per 30-day cycle for pools, commitments, disputes, bonds, and registry records. A pilot with ~1,000 live commitments is on the order of 10–50 XLM per cycle.
+3. **`PersistentKeeper` is small and easy to forget.** The set is tiny (attestors, arbiters, categories, pause flags, `LastSlashed`) but a lapse is a correctness bug, not just a cost. Keep them in the keeper sweep.
+4. **Instance/code rent is the real bill.** Seven contracts × periodic code rent is the dominant storage cost. Track it on the `sponsor-balance` alert; see ADR 0005 for the failure mode if `ttl-extend` stops running.
+5. **Final pools stop costing.** Once a pool is `Settled`/`Expired`/`Failed`/`Cancelled` and every refund is paid, stop extending it and let it archive (see *Archival & Finality* above).
+
+Keepers: see [keepers.md](keepers.md) for the jobs that apply these estimates.
+
 ## Storage Layout by Contract
 
 ### 1. `config` Contract

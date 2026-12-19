@@ -51,6 +51,8 @@ async function drainRefunds(pool_id: bigint) {
 
 Each `push_refunds` invocation transfers USDC to up to `max` members. The on-chain CPU budget allows roughly **50–80 members per transaction** at current Soroban limits. Set `max = 50` to stay comfortably within budget; adjust upward after profiling on testnet.
 
+TTL-extension keepers (the `ttl-extend` job that bumps instance/code and `PersistentKeeper` entries) should budget rent separately — see [storage-and-ttl.md](storage-and-ttl.md#storage-rent-estimates) for per-storage-class estimates, assumptions, and network parameters.
+
 ## Monitoring
 
 A simple health check:
