@@ -52,6 +52,17 @@ Which contract function is implicated?
 - **Guardian** (single key, hot): any scope — the guardian key exists for speed.
   It MUST be rotated if compromised.  See `config.set_guardian`.
 
+### Guardian usage in an incident
+
+The guardian is a single hot key designated for rapid response. During an incident:
+
+1. **Immediate pause**: The guardian calls `pause(caller, scope)` directly — no multisig coordination needed. This is the primary reason the guardian exists: to stop active damage within minutes.
+2. **Scope selection**: Use the decision tree above. Prefer the narrowest scope that contains the defect.
+3. **Post-pause**: The guardian notifies the admin multisig immediately. The admin takes over for `unpause`, `set_params`, or `upgrade` — the guardian cannot perform these actions.
+4. **Key rotation**: If the guardian key is suspected compromised, admin must call `config.set_guardian(new_addr)` before any unpause.
+
+The guardian's authority is intentionally limited to pausing. This prevents a compromised guardian from unpausing prematurely or changing parameters.
+
 ---
 
 ## 2. Step-by-step: emergency pause
