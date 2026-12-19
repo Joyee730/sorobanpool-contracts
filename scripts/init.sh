@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Wires the deployed contracts together and sets staging defaults. Run by deploy.sh.
 # Mainnet wiring must be done by the admin multisig; this script refuses to run there.
+#
+# Wiring order: config must be deployed first. Its set_address calls register
+# the addresses of registry, rep, bond, group_buy and disputes. Any call on
+# those contracts that reads a wired address (e.g. group_buy.create_pool reads
+# registry; disputes.open reads group_buy; supplier_bond.reserve_for_advance
+# reads group_buy) will fail with AddressNotSet until this script has run.
+# Deploy all contracts before running init.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NETWORK="${NETWORK:?set NETWORK}"
