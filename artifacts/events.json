@@ -222,7 +222,7 @@
       "contract": "disputes",
       "event": "d_open",
       "key": "dispute id",
-      "data": "(pool_id, opener, claimed_amount)"
+      "data": "(pool_id, opener, claimed_amount, reason)"
     },
     {
       "contract": "disputes",

@@ -36,7 +36,7 @@ Short symbols are limited to 9 characters, so some brief names are abbreviated. 
 | group_buy | `pickup` | pool id | member |
 | group_buy | `settled` | pool id | `(supplier_net, platform_fee, organizer_fee)` |
 | group_buy | `refund` | pool id | `(member, amount)` |
-| disputes | `d_open` | dispute id | `(pool_id, opener, claimed_amount)` |
+| disputes | `d_open` | dispute id | `(pool_id, opener, claimed_amount, reason)` |
 | disputes | `d_evid` | dispute id | `(party, evidence_hash)` |
 | disputes | `d_resolve` | dispute id | `(arbiter, reasoning_hash)` |
 | disputes | `d_timeout` | dispute id | `true` |
