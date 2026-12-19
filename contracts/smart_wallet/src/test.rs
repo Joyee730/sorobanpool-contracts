@@ -414,3 +414,151 @@ fn an_assertion_cannot_be_moved_to_a_different_nonce() {
     env.set_auths(&[entry]);
     assert!(client.try_act(&wallet).is_err());
 }
+
+// --- Issue #343: public_key returns the right state for unknown, pending, and active signers ---
+
+/// `public_key` returns `None` for a credential id that was never registered.
+#[test]
+fn public_key_unknown_signer_returns_none() {
+    let (env, wallet, _pk) = setup();
+    let c = SmartWalletClient::new(&env, &wallet);
+    let unknown_id = Bytes::from_array(&env, &[0xFFu8; 20]);
+    assert_eq!(c.public_key(&unknown_id), None);
+}
+
+/// A signer that has been added but whose activation ledger has not yet been reached is still stored
+/// (public_key returns Some) but `__check_auth` rejects it with `SignerNotActive`.
+#[test]
+fn public_key_pending_signer_is_some_but_check_auth_rejects() {
+    let (env, wallet, _pk) = setup();
+    let c = SmartWalletClient::new(&env, &wallet);
+    env.mock_all_auths();
+    c.set_activation_delay(&100);
+    let phone2 = Passkey::new(&env, 8);
+    c.add_signer(&phone2.id, &phone2.public_key(&env));
+
+    // Signer is stored — public_key returns Some — before it becomes active.
+    assert_eq!(c.public_key(&phone2.id), Some(phone2.public_key(&env)));
+
+    // But __check_auth rejects it as not yet active.
+    let payload = BytesN::<32>::random(&env);
+    let sig = phone2.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    assert_eq!(
+        check(&env, &wallet, &payload, sig),
+        Err(Error::SignerNotActive)
+    );
+}
+
+/// Once the activation ledger is reached, public_key returns Some and __check_auth succeeds.
+#[test]
+fn public_key_active_signer_is_returned_and_check_auth_passes() {
+    let (env, wallet, _pk) = setup();
+    let c = SmartWalletClient::new(&env, &wallet);
+    env.mock_all_auths();
+    c.set_activation_delay(&50);
+    let phone2 = Passkey::new(&env, 8);
+    c.add_signer(&phone2.id, &phone2.public_key(&env));
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + 50);
+
+    assert_eq!(c.public_key(&phone2.id), Some(phone2.public_key(&env)));
+
+    let payload = BytesN::<32>::random(&env);
+    let sig = phone2.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    assert_eq!(check(&env, &wallet, &payload, sig), Ok(()));
+}
+
+// --- Issue #345: authenticator data length checks ---
+
+/// Authenticator data shorter than the WebAuthn minimum (37 bytes: 32 rpIdHash + 1 flags + 4 signCount)
+/// must be rejected without panicking unexpectedly.
+#[test]
+fn truncated_authenticator_data_is_rejected() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    let mut sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    // Truncate to 10 bytes — well below the 37-byte minimum.
+    let truncated: std::vec::Vec<u8> = sig.authenticator_data.iter().take(10).collect();
+    sig.authenticator_data = Bytes::from_slice(&env, &truncated);
+    assert!(host_rejects(&env, &wallet, &payload, sig));
+}
+
+/// Authenticator data that is one byte short of the minimum (36 bytes) is also rejected.
+#[test]
+fn one_byte_short_authenticator_data_is_rejected() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    let mut sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    // 36 bytes — one below the 37-byte minimum.
+    let truncated: std::vec::Vec<u8> = sig.authenticator_data.iter().take(36).collect();
+    sig.authenticator_data = Bytes::from_slice(&env, &truncated);
+    assert!(host_rejects(&env, &wallet, &payload, sig));
+}
+
+/// Oversized authenticator data (extra trailing bytes appended after valid data) is rejected because
+/// the signature was made over the original bytes; the extra bytes change the signed message.
+#[test]
+fn oversized_authenticator_data_is_rejected() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    let mut sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    // Append 100 extra bytes — the signature no longer covers this data.
+    let mut oversized: std::vec::Vec<u8> = sig.authenticator_data.iter().collect();
+    oversized.extend_from_slice(&[0xABu8; 100]);
+    sig.authenticator_data = Bytes::from_slice(&env, &oversized);
+    assert!(host_rejects(&env, &wallet, &payload, sig));
+}
+
+/// Valid authenticator data (exactly as produced by a browser) passes verification.
+#[test]
+fn valid_authenticator_data_passes() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    let sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    assert_eq!(check(&env, &wallet, &payload, sig), Ok(()));
+}
+
+// --- Issue #346: WebAuthn origin and RP id mismatch checks ---
+
+/// A signature produced for a different origin is rejected.  The origin is embedded in the
+/// client_data JSON; changing it after signing invalidates the signature over client_data.
+#[test]
+fn wrong_origin_is_rejected() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    // Build a signature with a wrong origin in client_data.
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_array());
+    let wrong_origin_client = std::format!(
+        r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"https://evil.example.com","crossOrigin":false}}"#
+    );
+    let mut sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    sig.client_data = Bytes::from_slice(&env, wrong_origin_client.as_bytes());
+    // The signature was computed over the correct client_data hash; swapping client_data breaks it.
+    assert!(host_rejects(&env, &wallet, &payload, sig));
+}
+
+/// A signature produced with a different RP id hash in authenticator_data is rejected.
+/// The rpIdHash occupies the first 32 bytes of authenticator_data and is part of the signed message.
+#[test]
+fn wrong_rp_id_hash_is_rejected() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    let mut sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    // Overwrite the first 32 bytes (rpIdHash) with a different value.
+    let mut auth_bytes: std::vec::Vec<u8> = sig.authenticator_data.iter().collect();
+    for b in auth_bytes.iter_mut().take(32) {
+        *b = b.wrapping_add(1);
+    }
+    sig.authenticator_data = Bytes::from_slice(&env, &auth_bytes);
+    // Altering authenticator_data changes the signed message so the signature is now invalid.
+    assert!(host_rejects(&env, &wallet, &payload, sig));
+}
+
+/// The correct origin and RP id hash together produce a valid, accepted assertion.
+#[test]
+fn correct_origin_and_rp_id_hash_are_accepted() {
+    let (env, wallet, pk) = setup();
+    let payload = BytesN::<32>::random(&env);
+    let sig = pk.assert(&env, &payload.to_array(), UP_UV, "webauthn.get");
+    assert_eq!(check(&env, &wallet, &payload, sig), Ok(()));
+}
