@@ -7,7 +7,7 @@ Short symbols are limited to 9 characters, so some brief names are abbreviated. 
 | Contract | Event symbol | Key | Data |
 |---|---|---|---|
 | config | `params` | `updated` | `platform_fee_bp` |
-| config | `paused` / `unpaused` | scope | caller / `true` |
+| config | `paused` / `unpaused` | scope | `(caller, ledger_sequence)` |
 | config | `upgraded` | `config` | wasm hash |
 | config | `addr_set` | wiring key | `(new_addr, old_addr)` |
 | config | `admin_proposed` / `admin_changed` | new admin | caller / old admin |
@@ -61,6 +61,7 @@ Indexers decode these events by `(contract, event, key)` and by the shape of the
 
 **Log** (newest first)
 
+- Unreleased: `paused`/`unpaused` data payload changed from `caller` / `true` to `(caller, ledger_sequence)` for both scopes (issues #315).
 - Unreleased: baseline of 43 events across config, registry, rep, bond, group_buy, disputes and wallet.
 
 ## Exported Artifact Schema
