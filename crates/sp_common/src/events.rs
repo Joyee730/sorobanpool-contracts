@@ -17,6 +17,7 @@ pub const PARAMS: Symbol = symbol_short!("params");
 pub const PAUSED: Symbol = symbol_short!("paused");
 pub const UNPAUSED: Symbol = symbol_short!("unpaused");
 pub const UPGRADED: Symbol = symbol_short!("upgraded");
+pub const ADDR_SET: Symbol = symbol_short!("addr_set");
 pub const ADMIN_PROPOSED_STR: &str = "admin_proposed";
 pub const ADMIN_CHANGED_STR: &str = "admin_changed";
 
@@ -87,6 +88,7 @@ pub const KEY_RM: Symbol = symbol_short!("key_rm");
 /// Complete list of event names matching artifacts/events.json
 pub const ALL_EVENTS: &[&str] = &[
     "accepted",
+    "addr_set",
     "admin_changed",
     "admin_proposed",
     "advance",

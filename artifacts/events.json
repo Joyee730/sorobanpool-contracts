@@ -28,6 +28,12 @@
     },
     {
       "contract": "config",
+      "event": "addr_set",
+      "key": "wiring key",
+      "data": "(new_addr, old_addr)"
+    },
+    {
+      "contract": "config",
       "event": "admin_proposed",
       "key": "new admin",
       "data": "caller / old admin"

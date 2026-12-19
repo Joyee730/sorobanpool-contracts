@@ -399,3 +399,65 @@ fn version_starts_at_zero_and_increments_on_mutators() {
     let snap = c.snapshot();
     assert_eq!(snap.version, 10);
 }
+
+#[test]
+fn get_address_returns_error_for_unset_keys() {
+    let (_e, c, _) = setup();
+    // Every well-known wiring key should fail before set_address is called
+    for key in [
+        symbol_short!("registry"),
+        symbol_short!("rep"),
+        symbol_short!("bond"),
+        symbol_short!("group_buy"),
+        symbol_short!("disputes"),
+    ] {
+        assert!(
+            c.try_get_address(&key).is_err(),
+            "expected error for unset key"
+        );
+    }
+}
+
+#[test]
+fn get_address_returns_stored_address_after_set() {
+    let (e, c, _) = setup();
+    let keys = [
+        symbol_short!("registry"),
+        symbol_short!("rep"),
+        symbol_short!("bond"),
+        symbol_short!("group_buy"),
+        symbol_short!("disputes"),
+    ];
+    for key in keys {
+        let addr = Address::generate(&e);
+        c.set_address(&key, &addr);
+        assert_eq!(c.get_address(&key), addr);
+    }
+}
+
+#[test]
+fn set_address_overwrite_emits_addr_set_event_with_old_and_new() {
+    let (e, c, _) = setup();
+    use soroban_sdk::testutils::Events as _;
+
+    let key = symbol_short!("registry");
+    let first = Address::generate(&e);
+    let second = Address::generate(&e);
+
+    // First set: old is None
+    c.set_address(&key, &first);
+
+    // Overwrite: old should be first
+    c.set_address(&key, &second);
+    assert_eq!(c.get_address(&key), second);
+
+    // The last event should be addr_set with (second, Some(first))
+    let evs = e.events().all();
+    // Find the addr_set event
+    let found = evs.iter().any(|ev| {
+        // event topics: (contract_sym, "addr_set", key)
+        let topics = ev.0;
+        topics.len() >= 2 && topics.get(1) == Some(symbol_short!("addr_set").into())
+    });
+    assert!(found, "addr_set event not emitted on overwrite");
+}

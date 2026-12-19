@@ -248,8 +248,10 @@ impl Config {
 
     pub fn set_address(env: Env, key: Symbol, addr: Address) {
         require_admin(&env);
-        env.storage().instance().set(&Key::Addr(key), &addr);
+        let old: Option<Address> = env.storage().instance().get(&Key::Addr(key.clone()));
+        env.storage().instance().set(&Key::Addr(key.clone()), &addr);
         bump_version(&env);
+        emit(&env, C, events::ADDR_SET, key, (addr, old));
     }
 
     pub fn get_address(env: Env, key: Symbol) -> Address {
