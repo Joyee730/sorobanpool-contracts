@@ -84,3 +84,41 @@ limit enforced by `set_params`, including basis-point and tier-vector limits.
 Clients should use this view when validating settings instead of copying constants.
 
 The registry `statuses` view accepts at most 64 users per call and preserves input order.
+
+---
+
+## Time sources: ledger timestamp vs ledger sequence
+
+Contracts use two distinct time sources from the Soroban environment. Choosing the wrong one causes bugs around deadlines and activation windows.
+
+### Which source is used where
+
+| Source | API | Used by | Purpose |
+|---|---|---|---|
+| **Ledger timestamp** | `env.ledger().timestamp()` | `group_buy`, `disputes`, `reputation`, `supplier_bond` | Deadlines, SLAs, cooldowns, reputation windows — all wall-clock time |
+| **Ledger sequence** | `env.ledger().sequence()` | `smart_wallet` | Signer activation delay — measured in ledgers, not seconds |
+
+### Why the distinction matters
+
+- **Timestamps** are Unix seconds, updated once per ledger close. They are appropriate for human-scale deadlines (hours, days). They are **not** monotonic across ledger gaps: if the network halts, timestamps jump forward on resume.
+- **Sequence numbers** increment by 1 per ledger. They are appropriate for protocol-level delays (e.g., "signer active after N ledgers"). They are immune to clock skew but their wall-clock duration depends on ledger close time (~5–6s on Stellar mainnet).
+
+### Clock skew considerations
+
+- Ledger timestamps are set by validators and are roughly synchronized (NTP). Skew between validators is typically < 1 second.
+- Contracts compare timestamps with `>` or `<=`, never `==`, so a 1-second skew cannot cause an off-by-one at a deadline boundary.
+- The dispute SLA (`arbitration_sla_secs`) and bond cooldown (`bond_withdraw_cooldown_secs`) are both timestamp-based. A validator with a skewed clock could theoretically close a ledger with a slightly early/late timestamp; the error is bounded by network skew (< 1s), far below the shortest configured SLA (minutes to hours).
+
+### Testing with ledger advancement
+
+Tests manipulate time explicitly via the Soroban test environment:
+
+```rust
+// Advance timestamp (wall-clock deadlines)
+env.ledger().set_timestamp(env.ledger().timestamp() + 3600); // +1 hour
+
+// Advance sequence (ledger-count delays)
+env.ledger().set_sequence_number(env.ledger().sequence() + 100);
+```
+
+Integration tests in `crates/scenarios` use `env.ledger().set_timestamp(T0)` to pin a fixed epoch, then advance timestamps to cross deadlines. TTL tests in `crates/sp_common/src/ttl.rs` advance sequence numbers to verify archival boundaries. Unit tests in `contracts/supplier_bond/src/test.rs` set timestamps directly to test cooldown expiry.

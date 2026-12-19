@@ -46,6 +46,8 @@ Zero is valid everywhere. Each helper has a `try_` twin (`try_mul_div_floor`, `t
 
 ### Worked Example 1: Full delivery with tier progression (happy path)
 
+> This worked example is mirrored by vector `worked-example` in [`vectors/pricing-vectors.json`](../vectors/pricing-vectors.json).
+
 - **Parameters**:
   - Tiers: MOQ 100 @ 1.00 USDC, 200 @ 0.90 USDC, 400 @ 0.80 USDC.
   - Fees: Platform fee = 1.5% (150 bp), Organizer fee = 1.0% (100 bp).

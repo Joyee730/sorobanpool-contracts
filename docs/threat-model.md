@@ -2,6 +2,37 @@
 
 Trust boundaries: contracts are the source of truth for escrow; the backend cannot move funds; the frontend is untrusted; user exits never depend on the backend (`close`, `fail_accept`, `fail_delivery`, `dispute.timeout`, `settle`, refunds are permissionless and time-checked). Pausing never blocks refunds, expiry, failure paths, dispute timeouts or settlement.
 
+## Security assumptions (one-page summary)
+
+### Trusted roles
+
+| Role | Powers | Limits |
+|---|---|---|
+| **Admin** (multisig) | `set_params`, `upgrade`, `set_guardian`, `set_attestor`, `set_arbiter`, `unsuspend`, `pause`/`unpause` any scope | Cannot move escrow directly; hard caps in contract code bound `set_params`; upgrade emits event |
+| **Guardian** (hot key) | `pause` any scope | Cannot unpause, cannot `set_params`, cannot `upgrade`; must be rotated if compromised |
+| **Attestor** | `registry.attest` only | Cannot attest themselves out of suspension; admin can revoke via `config.set_attestor` |
+| **Arbiter** | `disputes.resolve` | Cannot rule on a pool they organized, supplied or joined; SLA timeout defaults to disputer |
+| **Organizer** | Create pool, confirm delivery | Cannot move escrow; member dispute window applies |
+| **Supplier** | Accept, deliver | Bond at risk; `fail_delivery` slashes bond into escrow |
+| **Member** | Commit, withdraw (pre-fill), dispute | Withdrawals that lower tier are rejected; one dispute per pool |
+
+### External dependencies
+
+| Dependency | Trust assumption | Failure mode |
+|---|---|---|
+| **USDC (Stellar Asset Contract)** | Token transfers succeed; no fee-on-transfer; no re-entrancy beyond SAC callbacks | Token contract bug could break escrow accounting |
+| **Stellar network** | Ledger timestamps monotonic; consensus liveness | Network halt freezes time-checked exits |
+| **Passkey/WebAuthn** | Device secure hardware holds keys | Device loss requires recovery flow (out of scope for v1) |
+
+### Out of scope
+
+- Formal verification of contract logic
+- External security audit (planned, not completed)
+- Coverage-guided fuzzing (requires nightly Rust)
+- Cross-chain bridges or multi-asset support
+- Privacy of member identities (only verification hashes stored on-chain)
+- Legal/compliance enforcement of off-chain agreements
+
 | Threat | Mitigation | Residual risk |
 |---|---|---|
 | Organizer–supplier collusion (fake delivery confirmation) | Member dispute window, pickup confirmations, early-release weight, collective member confirmation, reputation, admin concentration dashboard | Colluders can still defraud members who do not dispute within 48h; keep pool caps low in the pilot |
