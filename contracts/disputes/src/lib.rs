@@ -273,7 +273,7 @@ impl Disputes {
             C,
             events::D_OPEN,
             id,
-            (pool_id, opener, claimed_amount),
+            (pool_id, opener, claimed_amount, reason),
         );
         id
     }
@@ -419,3 +419,6 @@ impl Disputes {
         out
     }
 }
+
+#[cfg(test)]
+mod test;

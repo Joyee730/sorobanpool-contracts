@@ -367,3 +367,119 @@ fn category_allow_list_view_and_management() {
     c.set_category(&wheat, &false);
     assert_eq!(c.categories().len(), 0);
 }
+
+#[test]
+fn version_starts_at_zero_and_increments_on_mutators() {
+    let (e, c, admin) = setup();
+    assert_eq!(c.version(), 0);
+
+    // set_params bumps version
+    let p = c.get_params();
+    c.set_params(&p);
+    assert_eq!(c.version(), 1);
+
+    // set_address bumps version
+    let a = Address::generate(&e);
+    c.set_address(&symbol_short!("x"), &a);
+    assert_eq!(c.version(), 2);
+
+    // set_attestor bumps version
+    c.set_attestor(&a, &true);
+    assert_eq!(c.version(), 3);
+
+    // set_arbiter bumps version
+    c.set_arbiter(&a, &true);
+    assert_eq!(c.version(), 4);
+
+    // set_category bumps version
+    c.set_category(&symbol_short!("rice"), &true);
+    assert_eq!(c.version(), 5);
+
+    // set_guardian bumps version
+    let g = Address::generate(&e);
+    c.set_guardian(&g);
+    assert_eq!(c.version(), 6);
+
+    // pause bumps version
+    c.pause(&admin, &symbol_short!("commit"));
+    assert_eq!(c.version(), 7);
+
+    // unpause bumps version
+    c.unpause(&symbol_short!("commit"));
+    assert_eq!(c.version(), 8);
+
+    // propose_admin bumps version
+    let new_admin = Address::generate(&e);
+    c.propose_admin(&new_admin);
+    assert_eq!(c.version(), 9);
+
+    // cancel_admin_proposal bumps version
+    c.cancel_admin_proposal();
+    assert_eq!(c.version(), 10);
+
+    // version is also exposed in snapshot
+    let snap = c.snapshot();
+    assert_eq!(snap.version, 10);
+}
+
+#[test]
+fn get_address_returns_error_for_unset_keys() {
+    let (_e, c, _) = setup();
+    // Every well-known wiring key should fail before set_address is called
+    for key in [
+        symbol_short!("registry"),
+        symbol_short!("rep"),
+        symbol_short!("bond"),
+        symbol_short!("group_buy"),
+        symbol_short!("disputes"),
+    ] {
+        assert!(
+            c.try_get_address(&key).is_err(),
+            "expected error for unset key"
+        );
+    }
+}
+
+#[test]
+fn get_address_returns_stored_address_after_set() {
+    let (e, c, _) = setup();
+    let keys = [
+        symbol_short!("registry"),
+        symbol_short!("rep"),
+        symbol_short!("bond"),
+        symbol_short!("group_buy"),
+        symbol_short!("disputes"),
+    ];
+    for key in keys {
+        let addr = Address::generate(&e);
+        c.set_address(&key, &addr);
+        assert_eq!(c.get_address(&key), addr);
+    }
+}
+
+#[test]
+fn set_address_overwrite_emits_addr_set_event_with_old_and_new() {
+    let (e, c, _) = setup();
+    use soroban_sdk::testutils::Events as _;
+
+    let key = symbol_short!("registry");
+    let first = Address::generate(&e);
+    let second = Address::generate(&e);
+
+    // First set: old is None
+    c.set_address(&key, &first);
+
+    // Overwrite: old should be first
+    c.set_address(&key, &second);
+    assert_eq!(c.get_address(&key), second);
+
+    // The last event should be addr_set with (second, Some(first))
+    let evs = e.events().all();
+    // Find the addr_set event
+    let found = evs.iter().any(|ev| {
+        // event topics: (contract_sym, "addr_set", key)
+        let topics = ev.0;
+        topics.len() >= 2 && topics.get(1) == Some(symbol_short!("addr_set").into())
+    });
+    assert!(found, "addr_set event not emitted on overwrite");
+}

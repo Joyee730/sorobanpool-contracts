@@ -28,6 +28,12 @@
     },
     {
       "contract": "config",
+      "event": "addr_set",
+      "key": "wiring key",
+      "data": "(new_addr, old_addr)"
+    },
+    {
+      "contract": "config",
       "event": "admin_proposed",
       "key": "new admin",
       "data": "caller / old admin"
@@ -222,7 +228,7 @@
       "contract": "disputes",
       "event": "d_open",
       "key": "dispute id",
-      "data": "(pool_id, opener, claimed_amount)"
+      "data": "(pool_id, opener, claimed_amount, reason)"
     },
     {
       "contract": "disputes",

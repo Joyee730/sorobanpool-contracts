@@ -378,3 +378,22 @@ function errorName(code: number): string {
 
 // Example: errorName(309) → "group_buy::WrongState (309)"
 ```
+
+---
+
+## 8. Config Version for Cache Invalidation
+
+`config.version()` returns a `u32` counter that increments on every mutating admin call (`set_params`, `set_address`, `set_attestor`, `set_arbiter`, `set_category`, `set_guardian`, `pause`, `unpause`, `propose_admin`, `accept_admin`, `cancel_admin_proposal`). The counter starts at `0` on deployment.
+
+The version is also embedded in the `snapshot()` return value, so a client that polls `snapshot` can detect any config change with a single read:
+
+```ts
+const { result: snap } = await config.snapshot();
+if (snap.version !== cachedVersion) {
+  // config changed — update local cache
+  cachedVersion = snap.version;
+}
+```
+
+This avoids re-fetching all params on every request while remaining sensitive to any admin mutation.
+

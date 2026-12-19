@@ -328,3 +328,24 @@ fn withdraw_is_capped_at_the_free_balance_while_funds_are_reserved() {
     );
     assert_eq!(c.bond.bond_of(&c.supplier), (200, 200));
 }
+
+#[test]
+fn bond_rejects_reserve_when_group_buy_address_unset() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(issuer);
+    // Register config without wiring the group_buy address
+    let cfg_id = env.register(Config, (&admin, sac.address(), Address::generate(&env)));
+    let bond_id = env.register(SupplierBond, (&cfg_id,));
+    let bond = SupplierBondClient::new(&env, &bond_id);
+
+    let supplier = Address::generate(&env);
+    let caller = Address::generate(&env);
+    // reserve_for_advance checks the caller against cfg.get_address("group_buy") — not set
+    assert!(
+        bond.try_reserve_for_advance(&caller, &supplier, &100).is_err(),
+        "expected error when group_buy address is unset"
+    );
+}
