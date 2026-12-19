@@ -307,6 +307,28 @@ fn attestor_and_arbiter_list_views_and_limits() {
 }
 
 #[test]
+fn duplicate_attestor_and_arbiter_registration_is_idempotent() {
+    let (e, c, _) = setup();
+    let a = Address::generate(&e);
+
+    // Register attestor and arbiter once
+    c.set_attestor(&a, &true);
+    c.set_arbiter(&a, &true);
+    assert!(c.is_attestor(&a));
+    assert!(c.is_arbiter(&a));
+    assert_eq!(c.attestors().len(), 1);
+    assert_eq!(c.arbiters().len(), 1);
+
+    // Registering the same address again must not duplicate the list
+    c.set_attestor(&a, &true);
+    c.set_arbiter(&a, &true);
+    assert_eq!(c.attestors().len(), 1);
+    assert_eq!(c.arbiters().len(), 1);
+    assert_eq!(c.attestors().get(0).unwrap(), a);
+    assert_eq!(c.arbiters().get(0).unwrap(), a);
+}
+
+#[test]
 fn category_allow_list_view_and_management() {
     let (_e, c, _) = setup();
     assert_eq!(c.categories().len(), 0);

@@ -83,6 +83,34 @@ A `justfile` is provided for common developer workflows. Run `just --list` to vi
 - **Deployment files.** `scripts/validate_deployments.py` (run in CI) checks `deployments/<network>.json` against the schema, rejects one address assigned to two contracts, and requires `network` to match the file name.
 - **Deployed code vs a build.** `scripts/compare_wasm_hashes.py <network> [--rpc-url URL] [--wasm-dir [DIR]]` fetches each contract's on-chain wasm hash over RPC and reports mismatches against the deployment file and, with `--wasm-dir`, against a local build (`scripts/build.sh` output). Run it on the tagged commit before announcing a deployment.
 
+## Running a single scenario and inspecting its events
+
+To run one specific test without executing the entire suite, pass a filter to `cargo test`:
+
+```bash
+# Run a single test by name (exact match)
+cargo test -p scenarios --test main group_buy_commit
+
+# Run all tests whose name contains "dispute"
+cargo test -p scenarios --test main dispute
+```
+
+To see contract events printed to stdout, enable log capture and pass `--nocapture`:
+
+```bash
+cargo test -p scenarios --test main group_buy_commit -- --nocapture
+```
+
+Events are emitted via `soroban_sdk::log!` inside the test harness. The output appears inline after the test name when `--nocapture` is set.
+
+To replay a fuzzing seed from CI and inspect its event trace:
+
+```bash
+PROPTEST_RNG_SEED=<seed> FUZZ_CASES=<n> cargo test -p scenarios --test main <test_name> -- --nocapture
+```
+
+See **[docs/fuzzing.md](docs/fuzzing.md)** for further details on fuzz replays.
+
 ## Adding a new contract function
 
 See **[docs/adding-a-function.md](docs/adding-a-function.md)** for the full step-by-step checklist: implementation → tests → WASM build → TypeScript bindings → artifact export → docs → downstream notifications.
