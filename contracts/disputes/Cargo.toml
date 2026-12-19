@@ -15,3 +15,7 @@ sp_common = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+config = { path = "../config" }
+group_buy = { path = "../group_buy" }
+registry = { path = "../registry" }
+reputation = { path = "../reputation" }

@@ -419,3 +419,6 @@ impl Disputes {
         out
     }
 }
+
+#[cfg(test)]
+mod test;

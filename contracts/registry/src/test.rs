@@ -158,3 +158,58 @@ fn closed_roles_can_reregister_without_touching_reputation_storage() {
     assert_eq!(c.reg.status(&user, &Role::Trader), Status::Registered);
     assert_eq!(c.reg.level(&user, &Role::Trader), 0);
 }
+
+// Issue #333: empty input returns empty output; maximum batch accepted; one over maximum rejected.
+#[test]
+fn statuses_empty_input_returns_empty() {
+    let c = setup();
+    let result = c.reg.statuses(&vec![&c.env], &Role::Trader);
+    assert_eq!(result.len(), 0);
+}
+
+#[test]
+fn statuses_max_batch_accepted() {
+    let c = setup();
+    let mut users = Vec::new(&c.env);
+    for _ in 0..64 {
+        users.push_back(Address::generate(&c.env));
+    }
+    let result = c.reg.statuses(&users, &Role::Trader);
+    assert_eq!(result.len(), 64);
+}
+
+#[test]
+fn statuses_one_over_max_rejected() {
+    let c = setup();
+    let mut users = Vec::new(&c.env);
+    for _ in 0..65 {
+        users.push_back(Address::generate(&c.env));
+    }
+    assert!(c.reg.try_statuses(&users, &Role::Trader).is_err());
+}
+
+// Issue #332: revoke lowers level, and attest is allowed again after revoke.
+#[test]
+fn revoke_lowers_level_and_subsequent_attest_allowed() {
+    let c = setup();
+    let attestor = Address::generate(&c.env);
+    c.cfg.set_attestor(&attestor, &true);
+    let user = Address::generate(&c.env);
+    c.reg.register(&user, &Role::Supplier, &h(&c.env, 1), &None);
+    c.reg
+        .attest(&attestor, &user, &Role::Supplier, &h(&c.env, 2), &2);
+    assert_eq!(c.reg.level(&user, &Role::Supplier), 2);
+    assert_eq!(c.reg.status(&user, &Role::Supplier), Status::Verified);
+
+    // revoke drops level back to 0 and status back to Registered
+    c.reg
+        .revoke(&c.admin, &user, &Role::Supplier, &symbol_short!("kyc_exp"));
+    assert_eq!(c.reg.level(&user, &Role::Supplier), 0);
+    assert_eq!(c.reg.status(&user, &Role::Supplier), Status::Registered);
+
+    // attest is accepted again after revoke
+    c.reg
+        .attest(&attestor, &user, &Role::Supplier, &h(&c.env, 3), &1);
+    assert_eq!(c.reg.level(&user, &Role::Supplier), 1);
+    assert_eq!(c.reg.status(&user, &Role::Supplier), Status::Verified);
+}
