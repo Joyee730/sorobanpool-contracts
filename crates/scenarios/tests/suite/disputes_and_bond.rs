@@ -895,3 +895,114 @@ fn split_bp_boundaries_move_the_whole_claim() {
         assert_eq!(c.bal(&c.gb.address), 0);
     }
 }
+
+// Issue #319: Test open is rejected for a pool that is not in a disputable state.
+#[test]
+fn open_rejected_for_pool_not_in_disputable_state() {
+    let c = setup();
+
+    // Open state: dispute must fail.
+    let pool_open = c.pool(0);
+    let member = c.trader();
+    c.gb.commit(&member, &pool_open, &10);
+    assert!(c
+        .dis
+        .try_open(&member, &pool_open, &DisputeReason::Damaged, &1, &h(&c.env, 3))
+        .is_err());
+    // No deposit taken on failure.
+    let bal_before = c.bal(&member);
+    let _ = c
+        .dis
+        .try_open(&member, &pool_open, &DisputeReason::Damaged, &1, &h(&c.env, 3));
+    assert_eq!(c.bal(&member), bal_before);
+
+    // Cancelled (closed while still Open): dispute must fail.
+    let pool_cancel = c.pool(0);
+    let member2 = c.trader();
+    c.gb.commit(&member2, &pool_cancel, &10);
+    c.advance(3 * DAY);
+    c.gb.close(&pool_cancel); // closes pool to new commits; still Open -> Filled here
+    // Expire it instead: create a fresh pool, let deadline pass without filling MOQ.
+    let pool_expired = c.pool(0);
+    let m3 = c.trader();
+    c.gb.commit(&m3, &pool_expired, &10); // below MOQ of 100
+    c.advance(3 * DAY);
+    c.gb.close(&pool_expired); // expires because total_units < moq
+    assert_eq!(c.gb.pool(&pool_expired).state, PoolState::Expired);
+    assert!(c
+        .dis
+        .try_open(&m3, &pool_expired, &DisputeReason::Damaged, &1, &h(&c.env, 4))
+        .is_err());
+
+    // Delivered state: dispute must succeed within the window.
+    let pool_ok = c.pool(0);
+    let t = c.fill_standard(pool_ok);
+    c.deliver(pool_ok, 420);
+    let id = c
+        .dis
+        .open(&t[0], &pool_ok, &DisputeReason::Damaged, &1, &h(&c.env, 5));
+    assert_eq!(c.dis.dispute(&id).pool_id, pool_ok);
+}
+
+// Issue #320: Test open is rejected for non-participants.
+#[test]
+fn open_rejected_for_non_participants() {
+    let (c, pool, t) = delivered();
+
+    // A random address (not member, organizer, or supplier) must be rejected.
+    let stranger = Address::generate(&c.env);
+    let err = c
+        .dis
+        .try_open(&stranger, &pool, &DisputeReason::Short, &1, &h(&c.env, 3))
+        .err()
+        .and_then(|r| r.ok())
+        .map(|e| e.get_code());
+    assert_eq!(err, Some(disputes::Error::NotAParty as u32));
+    // No dispute marker set on failure.
+    assert_eq!(c.dis.open_disputes_of(&pool).len(), 0);
+
+    // Member succeeds.
+    let id_member = open(&c, pool, &t[0], 1);
+    assert_eq!(c.dis.dispute(&id_member).opener, t[0]);
+
+    // Organizer succeeds.
+    let id_org = open(&c, pool, &c.organizer.clone(), 1);
+    assert_eq!(c.dis.dispute(&id_org).opener, c.organizer);
+
+    // Supplier succeeds.
+    let id_sup = open(&c, pool, &c.supplier.clone(), 1);
+    assert_eq!(c.dis.dispute(&id_sup).opener, c.supplier);
+}
+
+// Issue #329: Limit the size of each evidence hash payload and test the limit.
+// Evidence entries are BytesN<32>, so the hash length is enforced at the type level (exactly 32
+// bytes). The on-chain limit is MAX_EVIDENCE = 20 hashes per dispute. These tests cover the
+// boundary: 19 additional hashes are accepted; the 20th additional hash (21st total) is rejected.
+#[test]
+fn evidence_hash_is_fixed_32_bytes_and_count_is_bounded_at_20() {
+    let (c, pool, t) = delivered();
+    let id = open(&c, pool, &t[0], 5);
+
+    // The opening hash counts as the first entry.
+    assert_eq!(c.dis.dispute(&id).evidence.len(), 1);
+
+    // Add 19 more hashes to reach the cap of 20.
+    for i in 0..19u8 {
+        c.dis.add_evidence(&t[0], &id, &h(&c.env, 10 + i));
+    }
+    assert_eq!(c.dis.dispute(&id).evidence.len(), 20);
+
+    // The 21st total entry (one past the cap) must be rejected with TooMuchEvidence.
+    let err = c
+        .dis
+        .try_add_evidence(&t[0], &id, &h(&c.env, 30))
+        .err()
+        .and_then(|r| r.ok())
+        .map(|e| e.get_code());
+    assert_eq!(err, Some(disputes::Error::TooMuchEvidence as u32));
+
+    // Every stored entry is exactly 32 bytes.
+    for entry in c.dis.dispute(&id).evidence.iter() {
+        assert_eq!(entry.len(), 32);
+    }
+}

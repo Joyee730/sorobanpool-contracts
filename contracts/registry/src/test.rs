@@ -158,3 +158,33 @@ fn closed_roles_can_reregister_without_touching_reputation_storage() {
     assert_eq!(c.reg.status(&user, &Role::Trader), Status::Registered);
     assert_eq!(c.reg.level(&user, &Role::Trader), 0);
 }
+
+// Issue #331: Test attest by a non-attestor and by an attestor for an unregistered user.
+#[test]
+fn attest_fails_for_non_attestor_and_for_unregistered_user() {
+    let c = setup();
+    let attestor = Address::generate(&c.env);
+    let user = Address::generate(&c.env);
+    let unregistered = Address::generate(&c.env);
+
+    // Non-attestor is rejected even when the target is registered.
+    c.reg.register(&user, &Role::Trader, &h(&c.env, 1), &None);
+    assert!(c
+        .reg
+        .try_attest(&attestor, &user, &Role::Trader, &h(&c.env, 2), &1)
+        .is_err());
+
+    // Make the attestor valid.
+    c.cfg.set_attestor(&attestor, &true);
+
+    // Attestor is rejected when the target has never registered.
+    assert!(c
+        .reg
+        .try_attest(&attestor, &unregistered, &Role::Trader, &h(&c.env, 3), &1)
+        .is_err());
+
+    // Valid attestor + registered user succeeds.
+    c.reg
+        .attest(&attestor, &user, &Role::Trader, &h(&c.env, 4), &1);
+    assert_eq!(c.reg.status(&user, &Role::Trader), Status::Verified);
+}
