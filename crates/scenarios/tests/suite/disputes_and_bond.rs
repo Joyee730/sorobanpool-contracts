@@ -356,6 +356,81 @@ fn supplier_can_force_arbitration_when_nobody_confirms_delivery() {
     assert_eq!(c.bal(&c.gb.address), 0);
 }
 
+// ---- Issue #323: timeout is not callable before the arbitration SLA expires ----
+
+#[test]
+fn timeout_fails_before_sla_and_succeeds_right_after() {
+    let (c, pool, t) = delivered();
+    let id = open(&c, pool, &t[0], 10);
+
+    // Fails before the SLA has elapsed.
+    assert_eq!(
+        c.dis
+            .try_timeout(&id)
+            .err()
+            .and_then(|r| r.ok())
+            .map(|e| e.get_code()),
+        Some(disputes::Error::SlaNotReached as u32)
+    );
+
+    // Advance to exactly the SLA boundary + 1 second so it has expired.
+    c.advance(5 * DAY + 1);
+
+    // Resolve is now blocked (SLA passed).
+    assert!(c
+        .dis
+        .try_resolve(&c.arbiter, &id, &Outcome::ReleaseToSupplier, &h(&c.env, 4))
+        .is_err());
+
+    // Timeout succeeds and the disputer receives a refund (default outcome for a member).
+    c.dis.timeout(&id);
+    let d = c.dis.dispute(&id);
+    assert!(d.resolved);
+    // Outcome is RefundMember for the full claimed units.
+    assert_eq!(d.outcome.len(), 1);
+    assert_eq!(d.outcome.get(0), Some(Outcome::RefundMember(10)));
+}
+
+// ---- Issue #324: resolve and timeout are mutually exclusive ----
+
+#[test]
+fn timeout_after_resolve_fails() {
+    let (c, pool, t) = delivered();
+    let id = open(&c, pool, &t[0], 10);
+
+    c.dis
+        .resolve(&c.arbiter, &id, &Outcome::ReleaseToSupplier, &h(&c.env, 4));
+
+    // Advance past SLA and attempt timeout on an already-resolved dispute.
+    c.advance(5 * DAY + 1);
+    assert_eq!(
+        c.dis
+            .try_timeout(&id)
+            .err()
+            .and_then(|r| r.ok())
+            .map(|e| e.get_code()),
+        Some(disputes::Error::AlreadyResolved as u32)
+    );
+}
+
+#[test]
+fn resolve_after_timeout_fails() {
+    let (c, pool, t) = delivered();
+    let id = open(&c, pool, &t[0], 10);
+
+    c.advance(5 * DAY + 1);
+    c.dis.timeout(&id);
+
+    assert_eq!(
+        c.dis
+            .try_resolve(&c.arbiter, &id, &Outcome::ReleaseToSupplier, &h(&c.env, 4))
+            .err()
+            .and_then(|r| r.ok())
+            .map(|e| e.get_code()),
+        Some(disputes::Error::AlreadyResolved as u32)
+    );
+}
+
 // ---- supplier advance and bond ----
 
 fn enable_advance(c: &Ctx) {
