@@ -172,6 +172,10 @@ Orchestrates member/supplier disputes, escrow freezing, evidence submission, and
 | `Key::PoolList(u64)` | Persistent | `u64` (pool_id) | `Vec<u64>` | `open` | Threshold ~30d, extend ~60d | Bounded to 50 open disputes per pool (`TooManyOpenDisputes` at the cap); resolved ids are removed |
 | `Key::Opened(u64, Address)` | Persistent | `(u64, Address)` | `bool` | `open` | Threshold ~30d, extend ~60d | Bounded to one per party per pool; never cleared |
 
+#### Evidence hash format
+
+Each evidence entry stored in `Dispute.evidence` is a `BytesN<32>` — a fixed-length 32-byte hash (e.g. SHA-256 of the off-chain evidence document). The fixed length is enforced at the type level by the Soroban SDK: callers cannot submit a shorter or longer payload. At most `MAX_EVIDENCE = 20` hashes may be stored per dispute (opening hash counts as the first); `add_evidence` returns `TooMuchEvidence` once the cap is reached.
+
 ---
 
 ### 7. `smart_wallet` Contract
