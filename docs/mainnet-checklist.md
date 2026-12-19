@@ -34,6 +34,46 @@ What is done, what is left, and who owns the parts this repository cannot finish
 - [ ] Native-device testing — only Playwright's mobile emulation has run.
 - [ ] Lighthouse performance/LCP thresholds are measured but not gated in CI (only JS size is); add once a stable CI runner baseline is established.
 
+## Verifying a deployment against a repository tag
+
+Before announcing a deployment, confirm that the on-chain WASM matches the tagged build.
+
+**Steps:**
+
+1. Check out the exact release tag:
+   ```bash
+   git checkout v<X.Y.Z>
+   ```
+
+2. Rebuild all contracts from source (the build script remaps paths for reproducibility):
+   ```bash
+   ./scripts/build.sh
+   ```
+   The script prints a `SHA-256` hash for each `.wasm` file under `target/wasm32v1-none/release/`.
+
+3. Run the hash comparison script against the target network:
+   ```bash
+   python3 scripts/compare_wasm_hashes.py <network> --wasm-dir target/wasm32v1-none/release
+   ```
+   Replace `<network>` with `testnet` or `mainnet`. The script fetches each contract's on-chain WASM hash via RPC and reports any mismatch against the local build and against `deployments/<network>.json`.
+
+4. Expected output when hashes match:
+   ```
+   config          ok
+   registry        ok
+   group_buy       ok
+   disputes        ok
+   supplier_bond   ok
+   reputation      ok
+   smart_wallet    ok
+   All hashes match.
+   ```
+   Any `MISMATCH` line means the on-chain contract differs from the tagged source — do not proceed until the cause is identified.
+
+5. Record the verified hashes in the audit handover document alongside the tag and the commit SHA (`git rev-parse HEAD`).
+
+See `scripts/compare_wasm_hashes.py --help` for options such as `--rpc-url` (override the default RPC endpoint) and `just verify-deployment <network>` for the shorthand.
+
 ## Launch parameter sign-off
 
 Launch parameters are set by the admin at deploy time. Two reviewers check the
