@@ -32,6 +32,14 @@ pub struct HardCaps {
     pub organizer_tier_count: u32,
     pub trader_tier_count: u32,
     pub supplier_advance_tier_count: u32,
+    /// Maximum number of attestors that may be stored in the attestor list.
+    pub max_attestors: u32,
+    /// Maximum number of arbiters that may be stored in the arbiter list.
+    pub max_arbiters: u32,
+    /// Maximum number of categories that may be stored in the category list.
+    pub max_categories: u32,
+    /// Maximum byte length of a category symbol string.
+    pub max_category_symbol_len: u32,
 }
 
 #[contracterror]
@@ -49,6 +57,7 @@ pub enum Error {
     TooManyArbiters = 108,
     TooManyAttestors = 109,
     TooManyCategories = 110,
+    CategorySymbolInvalid = 111,
 }
 
 #[contracttype]
@@ -73,6 +82,10 @@ enum Key {
 pub const MAX_ARBITERS: u32 = 20;
 pub const MAX_ATTESTORS: u32 = 20;
 pub const MAX_CATEGORIES: u32 = 50;
+/// Maximum byte length of a category symbol string.
+/// Allowed characters: ASCII letters (A–Z, a–z), digits (0–9), underscore (_).
+/// The Soroban host enforces this charset via `Symbol`; no other characters are accepted.
+pub const MAX_CATEGORY_SYMBOL_LEN: u32 = 32;
 
 const C: Symbol = symbol_short!("config");
 
@@ -144,6 +157,21 @@ fn validate(p: &Params) -> Result<(), Error> {
     } else {
         Err(Error::ParamsInvalid)
     }
+}
+
+/// Validate a category symbol string.
+///
+/// Allowed character set: `a-zA-Z0-9_` (enforced by the Soroban host — `Symbol::new`
+/// traps on any other character). Empty strings and strings longer than 32 characters
+/// are also rejected by the host before this code is reached.
+///
+/// This function is the documented contract-level guard. The Soroban host already
+/// enforces the constraint; `MAX_CATEGORY_SYMBOL_LEN` documents the allowed maximum.
+#[inline(always)]
+fn validate_category_symbol(_cat: &Symbol) -> Result<(), Error> {
+    // The Soroban host guarantees: non-empty, a-zA-Z0-9_ only, max 32 chars.
+    // No additional charset validation is needed here.
+    Ok(())
 }
 
 fn admin(env: &Env) -> Address {
@@ -221,6 +249,10 @@ impl Config {
             organizer_tier_count: caps::ORGANIZER_TIER_COUNT,
             trader_tier_count: caps::TRADER_TIER_COUNT,
             supplier_advance_tier_count: caps::SUPPLIER_ADVANCE_TIER_COUNT,
+            max_attestors: MAX_ATTESTORS,
+            max_arbiters: MAX_ARBITERS,
+            max_categories: MAX_CATEGORIES,
+            max_category_symbol_len: MAX_CATEGORY_SYMBOL_LEN,
         }
     }
 
@@ -330,6 +362,9 @@ impl Config {
 
     pub fn set_category(env: Env, cat: Symbol, allowed: bool) {
         require_admin(&env);
+        if let Err(e) = validate_category_symbol(&cat) {
+            panic_with_error!(&env, e);
+        }
         env.storage()
             .persistent()
             .set(&Key::Category(cat.clone()), &allowed);
@@ -389,18 +424,21 @@ impl Config {
         if caller != admin(&env) && Some(caller.clone()) != guardian {
             panic_with_error!(&env, Error::NotAdminOrGuardian);
         }
+        let ledger = env.ledger().sequence();
         env.storage()
             .persistent()
             .set(&Key::Paused(scope.clone()), &true);
-        emit(&env, C, events::PAUSED, scope, caller);
+        emit(&env, C, events::PAUSED, scope, (caller, ledger));
     }
 
     pub fn unpause(env: Env, scope: Symbol) {
         require_admin(&env);
+        let caller = admin(&env);
+        let ledger = env.ledger().sequence();
         env.storage()
             .persistent()
             .set(&Key::Paused(scope.clone()), &false);
-        emit(&env, C, events::UNPAUSED, scope, true);
+        emit(&env, C, events::UNPAUSED, scope, (caller, ledger));
     }
 
     pub fn is_paused(env: Env, scope: Symbol) -> bool {

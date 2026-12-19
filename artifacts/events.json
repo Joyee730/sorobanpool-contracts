@@ -12,13 +12,13 @@
       "contract": "config",
       "event": "paused",
       "key": "scope",
-      "data": "caller / true"
+      "data": "(caller, ledger_sequence)"
     },
     {
       "contract": "config",
       "event": "unpaused",
       "key": "scope",
-      "data": "caller / true"
+      "data": "(caller, ledger_sequence)"
     },
     {
       "contract": "config",

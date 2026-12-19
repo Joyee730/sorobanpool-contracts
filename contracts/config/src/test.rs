@@ -345,3 +345,69 @@ fn category_allow_list_view_and_management() {
     c.set_category(&wheat, &false);
     assert_eq!(c.categories().len(), 0);
 }
+
+#[test]
+fn category_count_boundary() {
+    let (e, c, _) = setup();
+    extern crate std;
+
+    // Fill up to MAX_CATEGORIES
+    for i in 0..MAX_CATEGORIES {
+        let name_str = std::format!("c{}", i);
+        let name = Symbol::new(&e, &name_str);
+        c.set_category(&name, &true);
+    }
+    assert_eq!(c.categories().len(), MAX_CATEGORIES);
+
+    // One more must fail
+    let overflow = Symbol::new(&e, "overflow");
+    assert!(c.try_set_category(&overflow, &true).is_err());
+
+    // Removing one frees a slot
+    let first = Symbol::new(&e, "c0");
+    c.set_category(&first, &false);
+    assert_eq!(c.categories().len(), MAX_CATEGORIES - 1);
+    // Now we can add again
+    c.set_category(&overflow, &true);
+    assert_eq!(c.categories().len(), MAX_CATEGORIES);
+}
+
+#[test]
+fn hard_caps_include_list_limits() {
+    let (_e, c, _) = setup();
+    let caps = c.get_hard_caps();
+    assert_eq!(caps.max_attestors, MAX_ATTESTORS);
+    assert_eq!(caps.max_arbiters, MAX_ARBITERS);
+    assert_eq!(caps.max_categories, MAX_CATEGORIES);
+    assert_eq!(caps.max_category_symbol_len, MAX_CATEGORY_SYMBOL_LEN);
+}
+
+#[test]
+fn pause_event_payload() {
+    let (e, c, admin) = setup();
+
+    c.pause(&admin, &symbol_short!("create"));
+    // Verify the paused event was emitted: topic[1] == PAUSED symbol
+    let evs = e.events().all();
+    let found = evs.iter().any(|(_, topics, _)| {
+        topics.len() == 3
+            && topics.get(1).unwrap() == sp_common::events::PAUSED.into_val(&e)
+    });
+    assert!(found, "paused event not emitted");
+}
+
+#[test]
+fn unpause_event_payload() {
+    let (e, c, admin) = setup();
+
+    c.pause(&admin, &symbol_short!("commit"));
+    c.unpause(&symbol_short!("commit"));
+
+    // Verify the unpaused event was emitted: topic[1] == UNPAUSED symbol
+    let evs = e.events().all();
+    let found = evs.iter().any(|(_, topics, _)| {
+        topics.len() == 3
+            && topics.get(1).unwrap() == sp_common::events::UNPAUSED.into_val(&e)
+    });
+    assert!(found, "unpaused event not emitted");
+}

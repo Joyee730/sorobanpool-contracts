@@ -9,6 +9,8 @@ This document details the storage layout, key schemas, and TTL management polici
 ### Config Category Storage Growth
 The enumerable category allow-list (`categories()`) is stored in `config` instance storage as a `Vec<Symbol>`. To prevent unbounded state growth in instance storage, the list is strictly capped at `MAX_CATEGORIES = 50` unique entries. `set_category` maintains this enumerable collection without duplicates, only retaining active (allowed) categories, bounding the footprint to < 500 bytes.
 
+Category symbols must comply with the Soroban `Symbol` character set: `a-zA-Z0-9_`, with a maximum length of `MAX_CATEGORY_SYMBOL_LEN = 32` characters. The Soroban host enforces this constraint; any symbol with an invalid character or empty string will trap before reaching contract logic.
+
 Every read or write of a persistent entry extends its TTL (`sp_common::ttl`, threshold ~30 days, extend to ~60 days).
 
 ## High-Level Architecture & TTL Policies
