@@ -345,3 +345,57 @@ fn category_allow_list_view_and_management() {
     c.set_category(&wheat, &false);
     assert_eq!(c.categories().len(), 0);
 }
+
+#[test]
+fn version_starts_at_zero_and_increments_on_mutators() {
+    let (e, c, admin) = setup();
+    assert_eq!(c.version(), 0);
+
+    // set_params bumps version
+    let p = c.get_params();
+    c.set_params(&p);
+    assert_eq!(c.version(), 1);
+
+    // set_address bumps version
+    let a = Address::generate(&e);
+    c.set_address(&symbol_short!("x"), &a);
+    assert_eq!(c.version(), 2);
+
+    // set_attestor bumps version
+    c.set_attestor(&a, &true);
+    assert_eq!(c.version(), 3);
+
+    // set_arbiter bumps version
+    c.set_arbiter(&a, &true);
+    assert_eq!(c.version(), 4);
+
+    // set_category bumps version
+    c.set_category(&symbol_short!("rice"), &true);
+    assert_eq!(c.version(), 5);
+
+    // set_guardian bumps version
+    let g = Address::generate(&e);
+    c.set_guardian(&g);
+    assert_eq!(c.version(), 6);
+
+    // pause bumps version
+    c.pause(&admin, &symbol_short!("commit"));
+    assert_eq!(c.version(), 7);
+
+    // unpause bumps version
+    c.unpause(&symbol_short!("commit"));
+    assert_eq!(c.version(), 8);
+
+    // propose_admin bumps version
+    let new_admin = Address::generate(&e);
+    c.propose_admin(&new_admin);
+    assert_eq!(c.version(), 9);
+
+    // cancel_admin_proposal bumps version
+    c.cancel_admin_proposal();
+    assert_eq!(c.version(), 10);
+
+    // version is also exposed in snapshot
+    let snap = c.snapshot();
+    assert_eq!(snap.version, 10);
+}

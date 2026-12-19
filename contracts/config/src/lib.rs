@@ -11,6 +11,7 @@ use sp_common::types::{caps, Params};
 #[derive(Clone, Debug)]
 pub struct ConfigSnapshot {
     pub params: Params,
+    pub version: u32,
     pub paused_all: bool,
     pub paused_create: bool,
     pub paused_commit: bool,
@@ -58,6 +59,7 @@ enum Key {
     Treasury,
     Params,
     Guardian,
+    Version,
     Addr(Symbol),
     Attestor(Address),
     AttestorList,
@@ -157,6 +159,15 @@ fn require_admin(env: &Env) {
     admin(env).require_auth();
 }
 
+fn bump_version(env: &Env) {
+    let v: u32 = env
+        .storage()
+        .instance()
+        .get(&Key::Version)
+        .unwrap_or(0u32);
+    env.storage().instance().set(&Key::Version, &(v + 1));
+}
+
 #[contract]
 pub struct Config;
 
@@ -168,6 +179,7 @@ impl Config {
         s.set(&Key::Usdc, &usdc);
         s.set(&Key::Treasury, &treasury);
         s.set(&Key::Params, &default_params(&env));
+        s.set(&Key::Version, &0u32);
     }
 
     pub fn admin(env: Env) -> Address {
@@ -186,12 +198,22 @@ impl Config {
             .unwrap_or_else(|| panic_with_error!(&env, Error::AddressNotSet))
     }
 
+    /// Monotonically increasing counter; incremented on every mutating call.
+    /// Clients that cache the snapshot can compare this cheaply before re-fetching.
+    pub fn version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&Key::Version)
+            .unwrap_or(0u32)
+    }
+
     pub fn set_params(env: Env, params: Params) {
         require_admin(&env);
         if let Err(e) = validate(&params) {
             panic_with_error!(&env, e);
         }
         env.storage().instance().set(&Key::Params, &params);
+        bump_version(&env);
         emit(
             &env,
             C,
@@ -227,6 +249,7 @@ impl Config {
     pub fn set_address(env: Env, key: Symbol, addr: Address) {
         require_admin(&env);
         env.storage().instance().set(&Key::Addr(key), &addr);
+        bump_version(&env);
     }
 
     pub fn get_address(env: Env, key: Symbol) -> Address {
@@ -268,6 +291,7 @@ impl Config {
             list.remove(idx);
             env.storage().instance().set(&Key::AttestorList, &list);
         }
+        bump_version(&env);
     }
     pub fn is_attestor(env: Env, a: Address) -> bool {
         env.storage()
@@ -314,6 +338,7 @@ impl Config {
             list.remove(idx);
             env.storage().instance().set(&Key::ArbiterList, &list);
         }
+        bump_version(&env);
     }
     pub fn is_arbiter(env: Env, a: Address) -> bool {
         env.storage()
@@ -360,6 +385,7 @@ impl Config {
             list.remove(idx);
             env.storage().instance().set(&Key::Categories, &list);
         }
+        bump_version(&env);
     }
 
     pub fn is_category_allowed(env: Env, cat: Symbol) -> bool {
@@ -379,6 +405,7 @@ impl Config {
     pub fn set_guardian(env: Env, g: Address) {
         require_admin(&env);
         env.storage().instance().set(&Key::Guardian, &g);
+        bump_version(&env);
     }
 
     /// Scopes: "create", "commit", "accept", "all". Admin or guardian.
@@ -392,6 +419,7 @@ impl Config {
         env.storage()
             .persistent()
             .set(&Key::Paused(scope.clone()), &true);
+        bump_version(&env);
         emit(&env, C, events::PAUSED, scope, caller);
     }
 
@@ -400,6 +428,7 @@ impl Config {
         env.storage()
             .persistent()
             .set(&Key::Paused(scope.clone()), &false);
+        bump_version(&env);
         emit(&env, C, events::UNPAUSED, scope, true);
     }
 
@@ -428,6 +457,11 @@ impl Config {
                 .instance()
                 .get(&Key::Params)
                 .unwrap_or_else(|| panic_with_error!(&env, Error::ParamsInvalid)),
+            version: env
+                .storage()
+                .instance()
+                .get(&Key::Version)
+                .unwrap_or(0u32),
             paused_all,
             paused_create: paused_all || get_paused(symbol_short!("create")),
             paused_commit: paused_all || get_paused(symbol_short!("commit")),
@@ -453,6 +487,7 @@ impl Config {
         env.storage()
             .instance()
             .set(&Key::ProposedAdmin, &new_admin);
+        bump_version(&env);
         emit(
             &env,
             C,
@@ -472,12 +507,14 @@ impl Config {
         let old = admin(&env);
         env.storage().instance().set(&Key::Admin, &proposed);
         env.storage().instance().remove(&Key::ProposedAdmin);
+        bump_version(&env);
         emit(&env, C, events::admin_changed(&env), proposed, old);
     }
 
     pub fn cancel_admin_proposal(env: Env) {
         require_admin(&env);
         env.storage().instance().remove(&Key::ProposedAdmin);
+        bump_version(&env);
     }
 
     pub fn proposed_admin(env: Env) -> Option<Address> {
