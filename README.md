@@ -200,7 +200,101 @@ scripts/local.sh up
 scripts/local.sh down
 ```
 
+See [Troubleshooting local network failures](#troubleshooting-local-network-failures) if the container does not come up cleanly.
+
 Mainnet deploys refuse to run without `MAINNET_CONFIRM=yes`, a clean tree, a release tag, an audit report hash and the admin multisig.
+
+## Troubleshooting local network failures
+
+These are the failures most commonly seen when running `scripts/local.sh up` on a fresh machine.
+
+### Docker is not running or not installed
+
+**Symptom:** `docker: command not found` or `Cannot connect to the Docker daemon`.
+
+**Fix:** Install Docker and start the daemon.
+
+```bash
+# Verify Docker is running:
+docker info
+```
+
+### Port 8000 is already in use
+
+**Symptom:** `Bind for 0.0.0.0:8000 failed: port is already allocated` when the container starts.
+
+**Fix:** Find and stop whatever is using port 8000, or change the mapping.
+
+```bash
+# Find the process using port 8000:
+lsof -i :8000
+# or
+ss -tlnp | grep 8000
+
+# Stop a stale quickstart container from a previous run:
+docker rm -f sorobanpool-quickstart
+```
+
+### RPC health check times out
+
+**Symptom:** `Timed out waiting for standalone network` after 60 seconds.
+
+**Fix:** The quickstart image may still be initialising. Wait a little longer, or pull the latest image to avoid a cached broken layer.
+
+```bash
+# Pull the latest quickstart image before running:
+docker pull stellar/quickstart:testing
+
+# Check the container logs while it starts:
+docker logs -f sorobanpool-quickstart
+```
+
+### Deployer account is not funded (transaction fails)
+
+**Symptom:** `stellar contract deploy` fails with `insufficient balance` or similar.
+
+**Fix:** The friendbot call may have silently failed. Fund the account manually.
+
+```bash
+# Check the deployer address:
+stellar keys address sorobanpool-deployer
+
+# Fund it via friendbot (replace GADDR with your address):
+curl "http://localhost:8000/friendbot?addr=GADDR"
+
+# Verify the account exists on the local node:
+curl "http://localhost:8000/accounts/GADDR"
+```
+
+### `stellar network add` fails with "already exists"
+
+**Symptom:** An error about a duplicate network entry when re-running `local.sh up`.
+
+**Fix:** The script already passes `--overwrite` to handle this, but if you are running the commands manually, add the flag.
+
+```bash
+stellar network add \
+  --rpc-url http://localhost:8000/soroban/rpc \
+  --network-passphrase "Standalone Network ; February 2017" \
+  local --overwrite
+```
+
+### Verifying the local environment is healthy
+
+After `scripts/local.sh up` completes, run these checks before deploying further:
+
+```bash
+# RPC node is healthy:
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+  http://localhost:8000/soroban/rpc | grep '"status":"healthy"'
+
+# Deployment addresses were written:
+cat deployments/local.json
+
+# Container is still running:
+docker ps --filter name=sorobanpool-quickstart
+```
 
 ## Client Walkthrough (Examples)
 
