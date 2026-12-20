@@ -8,6 +8,8 @@ mod disputes_and_bond;
 mod failures_and_rules;
 #[path = "suite/footprint.rs"]
 mod footprint;
+#[path = "suite/wave_joyee730.rs"]
+mod wave_joyee730;
 #[path = "suite/fuzz.rs"]
 mod fuzz;
 #[path = "suite/happy_path.rs"]
