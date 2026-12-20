@@ -49,3 +49,32 @@ fn a_refund_pushed_by_a_keeper_cannot_be_claimed_again() {
         Some(group_buy::Error::NothingToClaim as u32)
     );
 }
+
+fn delivered_pool(c: &Ctx) -> u64 {
+    let pool = c.pool(0);
+    c.fill_standard(pool);
+    c.deliver(pool, 420);
+    pool
+}
+
+#[test]
+fn freeze_is_rejected_for_every_caller_except_the_disputes_contract() {
+    let c = setup();
+    let pool = delivered_pool(&c);
+    let stranger = c.trader();
+
+    for caller in [
+        &stranger,
+        &c.supplier,
+        &c.organizer,
+        &c.admin,
+        &c.arbiter,
+        &c.gb.address,
+    ] {
+        assert_eq!(
+            code!(c.gb.try_freeze(caller, &pool, &USDC)),
+            Some(group_buy::Error::NotDisputes as u32)
+        );
+    }
+    assert_eq!(c.gb.pool(&pool).frozen_amount, 0);
+}
