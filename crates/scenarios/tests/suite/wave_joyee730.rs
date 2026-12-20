@@ -78,3 +78,28 @@ fn freeze_is_rejected_for_every_caller_except_the_disputes_contract() {
     }
     assert_eq!(c.gb.pool(&pool).frozen_amount, 0);
 }
+
+#[test]
+fn apply_outcome_is_rejected_for_every_caller_except_the_disputes_contract() {
+    let c = setup();
+    let pool = delivered_pool(&c);
+    let stranger = c.trader();
+    let before = c.gb.pool(&pool);
+
+    for caller in [
+        &stranger,
+        &c.supplier,
+        &c.organizer,
+        &c.admin,
+        &c.arbiter,
+        &c.gb.address,
+    ] {
+        assert_eq!(
+            code!(c
+                .gb
+                .try_apply_outcome(caller, &pool, &None::<Address>, &0, &0)),
+            Some(group_buy::Error::NotDisputes as u32)
+        );
+    }
+    assert_eq!(c.gb.pool(&pool), before);
+}
