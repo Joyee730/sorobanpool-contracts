@@ -103,3 +103,53 @@ fn apply_outcome_is_rejected_for_every_caller_except_the_disputes_contract() {
     }
     assert_eq!(c.gb.pool(&pool), before);
 }
+
+/// The escrow always holds at least what is still owed plus what is frozen.
+fn assert_invariant(c: &Ctx, pool: u64, step: &str) {
+    let (expected, actual) = c.gb.escrow_invariant(&pool);
+    assert!(
+        actual >= expected,
+        "escrow invariant broken after {step}: expected at least {expected}, holds {actual}"
+    );
+    // The contract holds at least the tokens its books claim for the pool.
+    assert!(c.bal(&c.gb.address) >= actual, "token balance after {step}");
+}
+
+#[test]
+fn escrow_invariant_holds_after_every_happy_path_transition() {
+    let c = setup();
+    let pool = c.pool(0);
+    assert_invariant(&c, pool, "create");
+
+    let t = [c.trader(), c.trader(), c.trader(), c.trader()];
+    for (member, units) in t.iter().zip([60u32, 60, 100, 200]) {
+        c.gb.commit(member, &pool, &units);
+        assert_invariant(&c, pool, "commit");
+    }
+
+    c.advance(3 * DAY);
+    c.gb.close(&pool);
+    assert_invariant(&c, pool, "close");
+
+    c.gb.accept(&c.supplier, &pool, &0);
+    assert_invariant(&c, pool, "accept");
+    c.gb.dispatch(&c.supplier, &pool, &None);
+    assert_invariant(&c, pool, "dispatch");
+    c.gb.confirm_delivery(&c.organizer, &pool, &420, &h(&c.env, 5));
+    assert_invariant(&c, pool, "confirm_delivery");
+
+    c.gb.confirm_pickup(&t[0], &pool);
+    assert_invariant(&c, pool, "confirm_pickup");
+    c.advance(48 * 3600);
+    c.gb.settle(&pool);
+    assert_invariant(&c, pool, "settle");
+
+    for member in &t {
+        c.gb.claim_refund(member, &pool);
+        assert_invariant(&c, pool, "claim_refund");
+    }
+    c.gb.sweep_dust(&pool);
+    assert_invariant(&c, pool, "sweep_dust");
+    assert_eq!(c.gb.pool(&pool).state, PoolState::Settled);
+    assert_eq!(c.bal(&c.gb.address), 0);
+}
